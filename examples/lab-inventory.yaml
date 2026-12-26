@@ -12,3 +12,4 @@ devices:
   fe-9.4-gns3-lab6-fe-03: {hostname: 10.255.0.3, platform: voss, site: lab, role: access}
   fe-9.4-gns3-lab6-fe-04: {hostname: 10.255.0.4, platform: voss, site: lab, role: access}
   prod-vsp7254-voss8.10:  {hostname: 10.9.9.1,   platform: voss, site: prod, role: leaf}
+  prod-vsp7520-fe9.4.2-isid-fdb: {hostname: 10.9.9.2, platform: voss, site: prod, role: leaf}

@@ -63,21 +63,26 @@ ROOT = Path(__file__).resolve().parent.parent
 class Part:
     """One git checkout that goes into the bundle."""
 
-    label: str           # its name, as the bundle's title gives it
+    label: str  # its name, as the bundle's title gives it
     root: Path
-    prefix: str          # where its files land inside the bundle; "" = the top level
-    ship: str            # regex: which of its tracked files are shipped
-    version_file: str    # holds its __version__
+    prefix: str  # where its files land inside the bundle; "" = the top level
+    ship: str  # regex: which of its tracked files are shipped
+    version_file: str  # holds its __version__
 
 
 # --- what this bundle is (the only part that differs between the projects) ----------------
-FOLDER = "network-helper-toolz"         # the folder a fresh unpack creates
+FOLDER = "network-helper-toolz"  # the folder a fresh unpack creates
 WEFT = ROOT.parent / "fabric-engine-parser"
 PARTS = (
     Part("network-helper-toolz", ROOT, "", r"^(?!dist/)", "src/nethelp/__init__.py"),
     # the required dependency: the internal mirror does not have it, so the bundle carries it
-    Part("fabric-weft", WEFT, "vendor/fabric-weft/", r"^(pyproject\.toml|README\.md|LICENSE|src/)",
-         "src/fabric_weft/__init__.py"),
+    Part(
+        "fabric-weft",
+        WEFT,
+        "vendor/fabric-weft/",
+        r"^(pyproject\.toml|README\.md|LICENSE|src/)",
+        "src/fabric_weft/__init__.py",
+    ),
 )
 # the site's own files: never packed, never overwritten, never removed by an update.
 # runs/ and snapshots/ are a site's evidence - an update that deleted them would destroy
@@ -87,13 +92,15 @@ SITE_FILES = (
     r"|(^|/)snapshot[^/]*\.json$|(^|/)result[^/]*\.json$|(^|/)expected[^/]*\.ya?ml$"
     r"|(^|/)inventory[^/]*\.(ya?ml|csv)$|\.(pyc|log)$"
 )
-REQUIRES = (3, 11)                      # the tool's own Python floor (pyproject)
+REQUIRES = (3, 11)  # the tool's own Python floor (pyproject)
 # pip install steps, run in order inside the target
 INSTALL = ("-e vendor/fabric-weft -e '.[live]'",)
 EXAMPLES = (
     ("a health snapshot before a change", ".venv/bin/nh health --site dc1"),
-    ("try it with no switches at all", ".venv/bin/nh health -i examples/lab-inventory.yaml "
-                                       "--offline tests/captures --site lab"),
+    (
+        "try it with no switches at all",
+        ".venv/bin/nh health -i examples/lab-inventory.yaml --offline tests/captures --site lab",
+    ),
 )
 CHECK = ".venv/bin/nh --version"
 NOTES = (
@@ -103,8 +110,9 @@ NOTES = (
 # ------------------------------------------------------------------------------------------
 
 _VERSION_RE = re.compile(r'^__version__ = "([^"]+)"', re.MULTILINE)
-_PYPROJECT_VERSION_RE = re.compile(r'^\[project\][^\[]*?^version = "([^"]+)"',
-                                   re.MULTILINE | re.DOTALL)
+_PYPROJECT_VERSION_RE = re.compile(
+    r'^\[project\][^\[]*?^version = "([^"]+)"', re.MULTILINE | re.DOTALL
+)
 _PAYLOAD_LINE = 76
 
 
@@ -113,11 +121,12 @@ class BundleError(Exception):
 
 
 def _git(root: Path, *args: str) -> list[str]:
-    done = subprocess.run(["git", "-C", str(root), *args, "-z"], capture_output=True,
-                          check=False)
+    done = subprocess.run(["git", "-C", str(root), *args, "-z"], capture_output=True, check=False)
     if done.returncode:
-        raise BundleError(f"{root}: git {' '.join(args)} failed - bundles are built from "
-                          f"a git checkout ({done.stderr.decode(errors='replace').strip()})")
+        raise BundleError(
+            f"{root}: git {' '.join(args)} failed - bundles are built from "
+            f"a git checkout ({done.stderr.decode(errors='replace').strip()})"
+        )
     return [n for n in done.stdout.decode("utf-8").split("\0") if n]
 
 
@@ -162,8 +171,10 @@ def part_version(part: Part) -> str:
     pyproject = (part.root / "pyproject.toml").read_text(encoding="utf-8")
     declared = _PYPROJECT_VERSION_RE.search(pyproject)
     if declared is not None and declared.group(1) != found.group(1):
-        raise BundleError(f"{part.label}: {part.version_file} says {found.group(1)}, "
-                          f"pyproject.toml says {declared.group(1)} - make them agree")
+        raise BundleError(
+            f"{part.label}: {part.version_file} says {found.group(1)}, "
+            f"pyproject.toml says {declared.group(1)} - make them agree"
+        )
     return found.group(1)
 
 
@@ -203,7 +214,7 @@ def render(name: str, version: str, title: str, raw: bytes) -> str:
     text = EXTRACTOR
     for key, value in values.items():
         text = text.replace(f"@@{key}@@", value)
-    lines = (payload[i:i + _PAYLOAD_LINE] for i in range(0, len(payload), _PAYLOAD_LINE))
+    lines = (payload[i : i + _PAYLOAD_LINE] for i in range(0, len(payload), _PAYLOAD_LINE))
     return text.replace("@@PAYLOAD@@", "\n".join(lines))
 
 
@@ -225,8 +236,10 @@ def build(out_dir: Path, force: bool = False) -> Path:
         versions.append((part.label, part_version(part)))
         files += [(part.root / n, part.prefix + n) for n in part_files(part)]
     version = versions[0][1]
-    name = "-".join([f"{FOLDER}-bundle-{version}",
-                     *(f"{label}-{ver}" for label, ver in versions[1:])]) + ".py"
+    name = (
+        "-".join([f"{FOLDER}-bundle-{version}", *(f"{label}-{ver}" for label, ver in versions[1:])])
+        + ".py"
+    )
     title = " + ".join(f"{label} {ver}" for label, ver in versions)
     raw = pack(files)
     digest = hashlib.sha256(raw).hexdigest()
@@ -240,7 +253,8 @@ def build(out_dir: Path, force: bool = False) -> Path:
             f"{out} exists already with DIFFERENT contents. Two bundles must never share "
             f"a name - someone would install the wrong one. Bump __version__ in "
             f"{PARTS[0].version_file} and pyproject.toml (now {version}), then build "
-            f"again. --force overrides.")
+            f"again. --force overrides."
+        )
     out_dir.mkdir(parents=True, exist_ok=True)
     text = render(name, version, title, raw)
     out.write_text(text, encoding="ascii", newline="\n")
@@ -251,10 +265,14 @@ def build(out_dir: Path, force: bool = False) -> Path:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--force", action="store_true",
-                        help="replace a bundle of the same name with different contents")
-    parser.add_argument("--out", type=Path, default=ROOT / "dist",
-                        help="where to write the bundle (default: dist/)")
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="replace a bundle of the same name with different contents",
+    )
+    parser.add_argument(
+        "--out", type=Path, default=ROOT / "dist", help="where to write the bundle (default: dist/)"
+    )
     args = parser.parse_args(argv)
     try:
         build(args.out, force=args.force)

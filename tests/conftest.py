@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
@@ -9,6 +10,8 @@ from nethelp.core.collect import Ask, collect_one
 from nethelp.core.facts import Facts, facts_for
 from nethelp.core.inventory import Node
 from nethelp.core.runners import RunnerFactory
+from nethelp.tools.locate.cli import ARP_ASK
+from nethelp.tools.locate.cli import ASKS as LOCATE
 from nethelp.tools.statecheck.commands import DEFAULT_GROUPS, asks_for
 
 CAPTURES = Path(__file__).parent / "captures"
@@ -34,9 +37,19 @@ def node(name: str) -> Node:
     return Node(name, "198.51.100.1", Platform.VOSS, site="lab")
 
 
-def read(name: str, factory: RunnerFactory, groups: list[str] | None = None) -> Facts:
-    asks = asks_for(groups or list(DEFAULT_GROUPS))
+def read(
+    name: str,
+    factory: RunnerFactory,
+    groups: list[str] | None = None,
+    extras: list[str] | None = None,
+) -> Facts:
+    asks = asks_for(groups or list(DEFAULT_GROUPS), extras or [])
     return facts_for(collect_one(node(name), asks, factory))
+
+
+def read_asks(name: str, factory: RunnerFactory, asks: Sequence[Ask]) -> Facts:
+    """Read an explicit ask list, for a tool with its own set."""
+    return facts_for(collect_one(node(name), list(asks), factory))
 
 
 @pytest.fixture(scope="session")
@@ -63,3 +76,24 @@ def inventory(tmp_path: Path) -> Path:
 @pytest.fixture
 def single_ask() -> list[Ask]:
     return [Ask("show mlt", "mlt")]
+
+
+PROD_FDB = "prod-vsp7520-fe9.4.2-isid-fdb"
+
+#: What `nh where` asks for: both MAC tables plus everything a placement
+#: decision needs. Without LLDP, MLT and the IS-IS interfaces every sighting
+#: would read as 'edge'.
+LOCATE_ASKS = (*LOCATE, ARP_ASK)
+
+
+@pytest.fixture(scope="module")
+def fe01_macs(factory: RunnerFactory) -> Facts:
+    """fe-01 with its forwarding tables, LLDP, MLT, IS-IS and ARP."""
+    return read_asks(LAB[0], factory, LOCATE_ASKS)
+
+
+@pytest.fixture(scope="module")
+def prod_fdb(factory: RunnerFactory) -> Facts:
+    """A real production I-SID FDB, 3278 entries, with LOCAL, NON-LOCAL and
+    flex-UNI rows - the shapes a lab capture does not contain."""
+    return read_asks(PROD_FDB, factory, LOCATE_ASKS)
