@@ -1,5 +1,10 @@
 # Device output I need from you
 
+**Updated 2026-12-26**, after the fabric-dojo `fabric4` lab became reachable.
+Four items below are now **done** from the lab; what is left is what the lab
+physically cannot produce. Two things I had written here were **wrong**, and
+are corrected in place.
+
 Each item here is a tool or a check that is **written but switched off**, or
 not written at all, because there is no real output to build it against. The
 estate's own rule is that only a real capture proves a parser, so nothing below
@@ -39,19 +44,37 @@ the shape, the column headers and the edge cases - never real addresses.
 
 Note the command is **plural**; only the configuration command is singular.
 
-**Before you run anything:** DDM monitoring defaults to **disabled**, and when
-it is enabled **the port goes down on any alarm**. Do not switch it on against
-production to produce a capture for me. If it is off estate-wide, say so and I
-will drop the idea rather than ship a parser for a table nobody populates.
+**Correction to what I told you.** I said enabling DDM takes a port down on any
+alarm. That is wrong, and it matters because it is the reason you would not
+enable it. The switch itself shows these as **two separate settings**, both off
+by default:
 
-A capture from a switch that already has it on is what I need. If none exists,
-`basic` alone from any switch with optics in it is still worth having - it tells
-me whether the table is populated at all.
+```
+ddm-monitor          : disabled      <- reads the optics at all
+ddm-monitor-interval : 5
+ddm-traps-send       : enabled
+ddm-alarm-portdown   : disabled      <- THIS is the one that downs a port
+```
 
-Also useful, and not harmful: one capture from a switch with **no** optics, so
-the parser learns what empty looks like.
+So `ddm-monitor` on its own reads light levels and sends traps. Taking a port
+down needs `ddm-alarm-portdown` as well, which is off. Enabling monitoring is
+therefore much safer than I made it sound - but it is still your call and still
+a production change, so I am not asking you to make it for a fixture.
 
-## 2. `show vlacp interface` — your own must-have, still half done
+**What the lab settled.** All five `show pluggable-optical-modules` forms exist
+and answer on 9.4; `config` returns the block above and is parseable. But
+`basic`, `temperature` and `voltage` return a **real header and no rows**, and
+`detail` returns nothing at all: the GNS3 Digital Twin has no pluggable
+hardware. The headers are captured (`fe-9.4-gns3-dojo-fabric4-*`), so the
+column layout is known.
+
+**What is still needed, and only from production:** one `basic` and one
+`detail` from a switch with optics in it. Rows that do not exist cannot prove a
+row parser, so until then there is a parser for `config` and none for the
+others. A switch with DDM off still prints `basic` with vendor and part number,
+so even that is worth having - it does not need DDM enabled at all.
+
+## 2. `show vlacp interface` — DONE, from the lab
 
 | | |
 |---|---|
@@ -59,14 +82,19 @@ the parser learns what empty looks like.
 | **Unblocks** | the VLACP half of `(v)lacp interface`, which you listed as a must-have |
 | **Status** | `nh` captures it today and reports it as *captured but not parsed* |
 
-fabric-weft has no VLACP parser and no fixture holds this command's output -
-only `vlacp enable` inside a running-config, which is the configuration, not the
-state. One capture from a switch where VLACP is actually running finishes the
-job.
+Done on 2026-12-26. I enabled VLACP by hand on the core link 1/1 of fe-01/fe-02
+in the lab, so the fixture carries a `true/true/UP` row against 25 disabled
+ones, and wrote the parser against it.
 
-Ideally two: one port with VLACP up, one with it down or not configured.
+The capture paid for itself immediately: **this command prints two tables**,
+`VLACP Information` and `VLACP Flap Detect Information`, keyed by the same
+ports. A parser reading every row would have interleaved them - the flap
+table's `1/1` overwriting the state table's - and produced records that parse,
+validate and lie. No amount of documentation would have shown that.
 
-## 3. `dir` — half of the reboot preflight
+Nothing further needed, unless a production switch prints a different shape.
+
+## 3. `dir` — captured, parser still to write
 
 | | |
 |---|---|
@@ -77,6 +105,16 @@ Ideally two: one port with VLACP up, one with it down or not configured.
 `nh preflight` can tell you the image is not on the box. It cannot tell you
 whether a new one would fit, which is the other half of the same question, and
 a full flash at 23:00 is its own kind of evening.
+
+**Captured from the lab.** `dir` works and ends with exactly what the check
+needs:
+
+```
+total: 6260543488 	used: 200208384 	free: 6060335104 	bytes
+```
+
+So this is now on me, not on you: the capture exists and the parser and check
+are mine to write.
 
 ## 4. ERS / BOSS MAC table — `nh where` stops one hop short
 
@@ -94,18 +132,29 @@ forwarding table, which is the one `nh where` needs.
 **Only worth it if you decided ERS is in scope.** You said VOSS-only for health
 and verify; this is the one place ERS would earn its complexity.
 
-## 5. `show interfaces gigabitEthernet error` — lower priority
+## 5. `show interfaces gigabitEthernet error` — captured; my caveat was wrong
 
 | | |
 |---|---|
 | **Command** | `show interfaces gigabitEthernet error` |
 | **Unblocks** | an error-counter snapshot, and counter deltas in `nh diff` |
 
-Worth a caveat before you spend time on it: Extreme's own documentation never
-names a CRC field for VOSS, and on XA1400 most columns read zero (it points at
-`show io nic-counters` instead). So **send the output before I write anything**
-- if the columns are all zeros on your hardware, there is nothing here worth
-building.
+**Correction.** I said Extreme's documentation names no CRC field for VOSS.
+The switch names it plainly - it is just not called CRC:
+
+```
+PORT     ERROR   ERROR   FRAMES  TOO     LINK    CARRIER CARRIER SQETEST IN      RATE-LIMIT
+NUM      ALIGN   FCS     LONG    SHORT   FAILURE SENSE   ERRORS  ERRORS  DISCARD DROP-COUNTER
+```
+
+`ERROR FCS` **is** the CRC counter; FCS and CRC are the same field under two
+names. So the command is worth parsing after all.
+
+Every column reads zero in the lab, which is expected - the Digital Twin has no
+real PHY - but zeros are valid values and the shape is confirmed, so the parser
+can be written and tested now. What the lab cannot tell me is whether these
+counters actually move on your hardware. If you ever have a link you suspect,
+that capture would be the proof.
 
 ## 6. A 9.1 or 9.3 capture set — release spread
 
@@ -118,6 +167,11 @@ building.
 and 9.3.1 releases in the estate are untested here, and release spread is the
 single biggest source of "this command does not exist on this box".
 
+The lab added a **platform** rather than a release: 9.4.0.0 on a 5520-24T,
+where the parsers had only ever seen VSP 72xx/74xx. All 96 captures parsed with
+zero skipped lines, which is the best evidence so far that the parsers are not
+quietly platform-specific. 9.1 and 9.3.1 are still open.
+
 ```bash
 nh snap -d <one-9.1-switch> -o runs/
 #   -> runs/<stamp>-snap-/raw/<switch>/*.txt
@@ -128,6 +182,24 @@ written to `raw/` - it is the one output carrying SNMP users and RADIUS keys -
 so the directory is safe to hand over as-is, subject to your own anonymising.
 
 ---
+
+## What the lab can and cannot stand in for
+
+Worth writing down so neither of us asks it twice. The dojo lab is the GNS3
+**Digital Twin** image, and its own README is blunt about the limit: no real
+forwarding hardware, so no optics, no CRC errors, no duplex. Confirmed:
+
+| | The lab | Production still needed |
+|---|---|---|
+| Command exists, exact spelling, column layout | yes | no |
+| Table shapes, two-table commands, empty-table behaviour | yes | no |
+| Counters that only move on real silicon (FCS, optics light levels) | **no** | yes |
+| Pluggable module inventory (vendor, part number, SKU) | **no** | yes |
+| Platform coverage (5520 added) | yes | for 7xxx/XA |
+| Release coverage | 9.4.0.0 only | 8.x, 9.1, 9.3.1 |
+
+The practical rule: the lab proves **how output is shaped**, production proves
+**what the numbers do**.
 
 ## Not asking for
 
