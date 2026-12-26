@@ -228,6 +228,15 @@ never paired - `show dvr members` says `1 out of 4` on every node and
 anywhere of DvR actually *working*, and the healthy case is currently covered by
 reconstructed files in `tests/reconstructed/`.
 
+**The lab cannot be made to pair, so this cannot be fixed here.** Everything the
+documentation requires was verified present on 2026-12-26 - IS-IS up on every
+link, IP Shortcuts working, both DvR I-SIDs advertised and learned by every
+peer, multicast trees built, roles and domain IDs correct - and a Controller
+rebooted into an already-converged fabric still reported `1 out of 4`. Extreme's
+community answer names DvR as one of the features using special L2VSN
+control-plane distribution that the virtual image does not support. These
+captures are therefore the only way to close the gap.
+
 From **one Controller in a paired production domain**, ideally one that is not
 the node owning the host:
 
