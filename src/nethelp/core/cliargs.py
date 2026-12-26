@@ -8,9 +8,11 @@ subcommand reads them, and an operator learns it once.
 from __future__ import annotations
 
 import argparse
+import shlex
 import sys
 from pathlib import Path
 
+from nethelp.core import table
 from nethelp.core.inventory import InventoryError, Node, load_inventory, select
 from nethelp.core.runners import RunnerFactory, make_factory
 
@@ -32,13 +34,37 @@ def add_selection(parser: argparse.ArgumentParser) -> None:
         action="append",
         default=[],
         metavar="GLOB",
-        help="device name or glob, repeatable (e.g. -d 'dc1-*')",
+        help="device name or glob, repeatable (e.g. -d 'dc1-*'). "
+        "'-d @hosts.txt' reads a list from a file, one per line",
     )
     group.add_argument("--site", action="append", default=[], help="site, repeatable")
     group.add_argument("--role", action="append", default=[], help="role, repeatable")
     group.add_argument("--group", action="append", default=[], help="inventory group, repeatable")
     group.add_argument(
         "--platform", action="append", default=[], help="voss / ers / junos, repeatable"
+    )
+    group.add_argument(
+        "--where",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="match any inventory column or data key, globs allowed, repeatable "
+        "(e.g. --where upgrade_group=wave-2 --where 'rack=A*'). Add a column to the "
+        "inventory and it is filterable the same day, with no new flag",
+    )
+    group.add_argument(
+        "--exclude",
+        action="append",
+        default=[],
+        metavar="GLOB",
+        help="drop these by name, applied last and always wins, repeatable "
+        "(e.g. --group wave-2 --exclude 'dc1-s1-07')",
+    )
+    group.add_argument(
+        "--list",
+        dest="list_hosts",
+        action="store_true",
+        help="print the switches this selection resolves to and stop, touching nothing",
     )
 
 
@@ -96,20 +122,107 @@ def add_output(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _devices(args: argparse.Namespace) -> list[str]:
+    """`-d` values, with any `@file` expanded.
+
+    Pasting forty hostnames onto a command line is how the wrong forty get
+    pasted, so a maintenance window's device list can come from the file it
+    was reviewed in.
+    """
+    out: list[str] = []
+    for item in args.device:
+        if not item.startswith("@"):
+            out.append(item)
+            continue
+        path = Path(item[1:])
+        if not path.is_file():
+            sys.exit(f"-d {item}: no such file: {path}")
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            line = line.split("#", 1)[0].strip()
+            if line:
+                out.append(line.replace(",", " ").split()[0])
+    return out
+
+
+def _where(args: argparse.Namespace) -> list[tuple[str, str]]:
+    pairs: list[tuple[str, str]] = []
+    for raw in args.where:
+        if "=" not in raw:
+            sys.exit(f"--where needs KEY=VALUE, got {raw!r}")
+        key, _, value = raw.partition("=")
+        if not key.strip():
+            sys.exit(f"--where needs a key before the '=', got {raw!r}")
+        pairs.append((key.strip(), value.strip()))
+    return pairs
+
+
+def print_selection(nodes: list[Node]) -> None:
+    """What `--list` prints: the selection, before anything is touched."""
+    rows = [
+        {
+            "device": n.name,
+            "host": n.host,
+            "platform": n.platform.value,
+            "site": n.site or "",
+            "role": n.role or "",
+            "release": n.release or "",
+            "groups": ", ".join(n.groups),
+        }
+        for n in nodes
+    ]
+    print(table.text(rows))
+    print(f"\n{len(nodes)} switch(es) selected")
+
+
+def selection_flags(args: argparse.Namespace) -> str:
+    """The selection arguments as typed, for a command this run suggests next.
+
+    A suggested command that quietly drops half the filter is worse than no
+    suggestion: it reads as correct and selects something else.
+    """
+    parts: list[str] = []
+    for flag, values in (
+        ("-d", args.device),
+        ("--site", args.site),
+        ("--role", args.role),
+        ("--group", args.group),
+        ("--platform", args.platform),
+        ("--where", args.where),
+        ("--exclude", args.exclude),
+    ):
+        for value in values:
+            # shlex.quote, because a glob pasted unquoted is expanded by the
+            # shell against the current directory and selects something else.
+            parts.append(f"{flag} {shlex.quote(str(value))}")
+    if args.inventory != DEFAULT_INVENTORY:
+        parts.insert(0, f"-i {shlex.quote(str(args.inventory))}")
+    return " ".join(parts)
+
+
 def resolve_nodes(args: argparse.Namespace) -> list[Node]:
-    """The selected nodes, or exit with a message a human can act on."""
+    """The selected nodes, or exit with a message a human can act on.
+
+    `--list` prints them and stops here: checking a filter must never need a
+    run that reads devices to find out it was wrong.
+    """
     try:
         nodes = load_inventory(args.inventory)
-        return select(
+        chosen = select(
             nodes,
-            names=args.device,
+            names=_devices(args),
             sites=args.site,
             roles=args.role,
             groups=args.group,
             platforms=args.platform,
+            where=_where(args),
+            exclude=args.exclude,
         )
     except InventoryError as exc:
         sys.exit(f"inventory: {exc}")
+    if getattr(args, "list_hosts", False):
+        print_selection(chosen)
+        sys.exit(0)
+    return chosen
 
 
 def resolve_factory(args: argparse.Namespace, *, raw_skip: tuple[str, ...] = ()) -> RunnerFactory:

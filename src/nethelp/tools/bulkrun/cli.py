@@ -35,7 +35,7 @@ examples:
   nh run --site dc1 -c 'show mlt'                     raw output per switch
   nh run --site dc1 -c 'show mlt' --parse             one table, all switches
   nh run -d 'dc1-*' -c 'show interfaces gigabitEthernet state' --parse \\
-      --field port,admin_up,oper_up --where oper_up=false
+      --field port,admin_up,oper_up --row-where oper_up=false
   nh run --site dc1 -c 'show isis adjacencies' --parse --csv adj.csv
   nh run --site dc1 -c 'show mlt' --dry-run           what would be sent, nothing connected
   nh run --parsable                                   list the commands --parse understands
@@ -82,7 +82,8 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         help="with --parse: only these record fields, in this order",
     )
     shape.add_argument(
-        "--where",
+        "--row-where",
+        dest="row_where",
         action="append",
         default=[],
         metavar="FIELD=VALUE",
@@ -128,9 +129,9 @@ def run(args: argparse.Namespace) -> int:
             sys.exit(f"refused: {exc}")
 
     conditions: list[tuple[str, str]] = []
-    for raw in args.where:
+    for raw in args.row_where:
         if "=" not in raw:
-            sys.exit(f"--where needs FIELD=VALUE, got {raw!r}")
+            sys.exit(f"--row-where needs FIELD=VALUE, got {raw!r}")
         field, _, value = raw.partition("=")
         conditions.append((field.strip(), value.strip()))
 

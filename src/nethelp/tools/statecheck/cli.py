@@ -14,6 +14,7 @@ from nethelp.core.cliargs import (
     add_selection,
     resolve_factory,
     resolve_nodes,
+    selection_flags,
 )
 from nethelp.core.collect import DeviceCapture, collect
 from nethelp.core.facts import Facts, facts_for
@@ -312,8 +313,24 @@ def run_snap(args: argparse.Namespace) -> int:
         print(f"snapshot: {path}")
     if log is not None:
         print(f"run directory: {log.dir}")
+        # Both paths from here, simplest first. The comparison is two commands
+        # and needs nothing written; the expectation is four and is for saying
+        # what the change was *supposed* to do. Printing only the second made
+        # the cheap one invisible.
+        label = args.label or "this snapshot"
+        # Reproduce the whole selection, not just -d and --site: a suggested
+        # command that drops half the filter reads as correct and selects
+        # something else. Carry -o too, or `nh diff pre` looks in the default
+        # runs/ and cannot find a snapshot written somewhere else.
+        selection = selection_flags(args) or "--site <site>"
+        if str(args.runs_dir) != "runs":
+            selection += f" -o {args.runs_dir}"
+        print("\nafter the change, either:")
+        print(f"  nh diff {label} --now {selection}".rstrip())
+        print("      what changed, no expectation file needed")
         where = written[0] if written else "snapshot.json"
-        print(f"\nnext: nh expect --from {where} -o expected.yaml")
+        print(f"  nh expect --from {where} -o expected.yaml")
+        print("      then edit it and `nh verify`, to assert what the ticket promised")
     return 0 if any(d.reachable for d in snapshot.devices.values()) else 2
 
 

@@ -1,15 +1,71 @@
-# An inventory for the GNS3 lab captures that ship with fabric-engine-parser,
-# so the whole flow can be driven offline with no device anywhere.
+# An inventory for the capture directories that ship in tests/captures/, so the
+# whole suite can be driven offline with no device anywhere:
 #
-#   nh health -i examples/lab-inventory.yaml --offline ../fabric-engine-parser/tests/fixtures
+#   nh health -i examples/lab-inventory.yaml --offline tests/captures --site lab
 #
-# `hostname` is unused in offline mode - a capture is addressed by name - but it
-# is required, because an inventory without an address is not usable for a real
-# run and should not validate here either.
+# `hostname` is unused offline - a capture is addressed by name - but it is
+# required, because an inventory without an address is not usable for a real run
+# and should not validate here either.
+#
+# Everything below `groups:` and every extra key is filterable:
+#
+#   --group wave-2                     an upgrade group
+#   --where upgrade_group=wave-2       the same thing as a column
+#   --where 'rack=A*'                  any key, globs allowed
+#   --site lab --exclude '*fe-03'      a set, minus the one already done
+#   -d @hosts.txt                      the list from the file you reviewed
+#   --list                             what the filter resolves to, touching nothing
+#
+# `role` and `site` never come from the hostname: the function segment of a name
+# is untrusted by policy, so a role derived from it would build automation on
+# the one thing the estate says not to trust.
 devices:
-  fe-9.4-gns3-lab6-fe-01: {hostname: 10.255.0.1, platform: voss, site: lab, role: access}
-  fe-9.4-gns3-lab6-fe-02: {hostname: 10.255.0.2, platform: voss, site: lab, role: access}
-  fe-9.4-gns3-lab6-fe-03: {hostname: 10.255.0.3, platform: voss, site: lab, role: access}
-  fe-9.4-gns3-lab6-fe-04: {hostname: 10.255.0.4, platform: voss, site: lab, role: access}
-  prod-vsp7254-voss8.10:  {hostname: 10.9.9.1,   platform: voss, site: prod, role: leaf}
-  prod-vsp7520-fe9.4.2-isid-fdb: {hostname: 10.9.9.2, platform: voss, site: prod, role: leaf}
+  fe-9.4-gns3-lab6-fe-01:
+    hostname: 10.255.0.1
+    platform: voss
+    site: lab
+    role: access
+    groups: [fabric, wave-1]
+    data: {upgrade_group: wave-1, rack: A11, maintenance_window: sat-2200}
+
+  fe-9.4-gns3-lab6-fe-02:
+    hostname: 10.255.0.2
+    platform: voss
+    site: lab
+    role: access
+    groups: [fabric, wave-1]
+    data: {upgrade_group: wave-1, rack: A12, maintenance_window: sat-2200}
+
+  fe-9.4-gns3-lab6-fe-03:
+    hostname: 10.255.0.3
+    platform: voss
+    site: lab
+    role: access
+    groups: [fabric, wave-2]
+    data: {upgrade_group: wave-2, rack: B03, maintenance_window: sun-2200}
+
+  fe-9.4-gns3-lab6-fe-04:
+    hostname: 10.255.0.4
+    platform: voss
+    site: lab
+    role: access
+    groups: [fabric, wave-2]
+    data: {upgrade_group: wave-2, rack: B04, maintenance_window: sun-2200}
+
+  prod-vsp7254-voss8.10:
+    hostname: 10.9.9.1
+    platform: voss
+    site: prod
+    role: leaf
+    release: "8.10"
+    groups: [wave-3]
+    data: {upgrade_group: wave-3, rack: C01}
+
+  prod-vsp7520-fe9.4.2-isid-fdb:
+    hostname: 10.9.9.2
+    platform: voss
+    site: prod
+    role: leaf
+    release: 9.4.2
+    groups: [wave-3]
+    data: {upgrade_group: wave-3, rack: C02}

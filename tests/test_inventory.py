@@ -61,3 +61,120 @@ def test_a_filter_matching_nothing_raises_rather_than_passing_quietly(inventory)
     # An empty selection would report zero failures, which reads as a pass.
     with pytest.raises(InventoryError, match="no device in the inventory matches"):
         select(load_inventory(inventory), sites=["nowhere"])
+
+
+# --- filtering on anything the inventory carries ---------------------------
+
+
+@pytest.fixture
+def rich(tmp_path):
+    """An inventory with upgrade groups and columns nobody built a flag for."""
+    p = tmp_path / "inventory.yaml"
+    p.write_text(
+        "devices:\n"
+        "  dc1-s1-01:\n"
+        "    {hostname: 10.1.1.1, platform: voss, site: dc1, role: bcb,\n"
+        "     groups: [fabric, wave-1],\n"
+        "     data: {upgrade_group: wave-1, rack: A11}}\n"
+        "  dc1-s1-02:\n"
+        "    {hostname: 10.1.1.2, platform: voss, site: dc1, role: bcb,\n"
+        "     groups: [fabric, wave-2],\n"
+        "     data: {upgrade_group: wave-2, rack: A12}}\n"
+        "  dc2-s1-01:\n"
+        "    {hostname: 10.2.1.1, platform: ers, site: dc2, role: access,\n"
+        "     groups: [edge, wave-2],\n"
+        "     data: {upgrade_group: wave-2, rack: B01}}\n",
+        encoding="utf-8",
+    )
+    return p
+
+
+def names(nodes) -> list[str]:
+    return sorted(n.name for n in nodes)
+
+
+def test_a_column_nobody_built_a_flag_for_is_filterable(rich):
+    nodes = load_inventory(rich)
+    assert names(select(nodes, where=[("upgrade_group", "wave-2")])) == [
+        "dc1-s1-02",
+        "dc2-s1-01",
+    ]
+
+
+def test_where_accepts_a_glob(rich):
+    assert names(select(load_inventory(rich), where=[("rack", "A*")])) == [
+        "dc1-s1-01",
+        "dc1-s1-02",
+    ]
+
+
+def test_where_is_case_insensitive(rich):
+    assert names(select(load_inventory(rich), where=[("UPGRADE_GROUP", "WAVE-1")])) == ["dc1-s1-01"]
+
+
+def test_where_matches_a_list_valued_field_if_any_entry_matches(rich):
+    assert names(select(load_inventory(rich), where=[("groups", "wave-2")])) == [
+        "dc1-s1-02",
+        "dc2-s1-01",
+    ]
+
+
+def test_where_reaches_the_built_in_columns_too(rich):
+    assert names(select(load_inventory(rich), where=[("site", "dc2")])) == ["dc2-s1-01"]
+    assert names(select(load_inventory(rich), where=[("platform", "ers")])) == ["dc2-s1-01"]
+
+
+def test_an_unknown_where_key_names_the_real_ones(rich):
+    with pytest.raises(InventoryError, match="upgrade_group"):
+        select(load_inventory(rich), where=[("nonsense", "1")])
+
+
+def test_a_where_that_matches_nothing_raises_rather_than_passing_quietly(rich):
+    with pytest.raises(InventoryError, match="no device in the inventory matches"):
+        select(load_inventory(rich), where=[("upgrade_group", "wave-99")])
+
+
+# --- exclude ---------------------------------------------------------------
+
+
+def test_exclude_takes_one_out_of_a_set(rich):
+    nodes = load_inventory(rich)
+    assert names(select(nodes, groups=["wave-2"], exclude=["dc2-*"])) == ["dc1-s1-02"]
+
+
+def test_exclude_wins_over_an_explicit_name(rich):
+    # "this group, except the two already done" cannot be said any other way,
+    # so exclude is applied last and always wins. Excluding the only thing you
+    # asked for leaves nothing, and an empty selection raises by the same rule
+    # as any other: it would otherwise report a cheerful zero failures.
+    nodes = load_inventory(rich)
+    with pytest.raises(InventoryError, match="no device in the inventory matches"):
+        select(nodes, names=["dc1-s1-01"], exclude=["dc1-s1-01"])
+    # ... and it really is the exclude doing it.
+    assert names(select(nodes, names=["dc1-s1-01"])) == ["dc1-s1-01"]
+
+
+def test_exclude_accepts_globs(rich):
+    assert names(select(load_inventory(rich), exclude=["dc1-*"])) == ["dc2-s1-01"]
+
+
+# --- how the filters combine ----------------------------------------------
+
+
+def test_different_filters_and_together_values_or_together(rich):
+    nodes = load_inventory(rich)
+    # (01 or 02) and in dc1 -> both; (01 or dc2's) and in dc1 -> just the one.
+    assert len(select(nodes, names=["dc1-s1-01", "dc1-s1-02"], sites=["dc1"])) == 2
+    assert names(select(nodes, names=["dc1-s1-01", "dc2-s1-01"], sites=["dc1"])) == ["dc1-s1-01"]
+
+
+def test_the_field_lookup_answers_for_everything_it_claims(rich):
+    node = next(n for n in load_inventory(rich) if n.name == "dc1-s1-01")
+    # `fields` is what the lookup answers to, not what happens to be filled in -
+    # `release` is a real column and is empty on this node.
+    assert "release" in node.fields
+    assert node.field("release") is None
+    for name in ("name", "hostname", "platform", "site", "role", "groups", "upgrade_group", "rack"):
+        assert name in node.fields
+        assert node.field(name) is not None, name
+    assert node.field("nothing-like-this") is None

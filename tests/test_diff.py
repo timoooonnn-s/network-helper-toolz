@@ -193,3 +193,71 @@ def test_changed_devices_lists_only_the_ones_that_changed(before):
     diff = compare(before, after)
     assert diff.changed_devices == ["sw1"]
     assert "sw2" in diff.devices_compared
+
+
+# --- finding the snapshot -------------------------------------------------
+
+
+def run_dir(root, name: str):
+    """A run directory as `nh snap` would leave it."""
+    d = root / name
+    d.mkdir(parents=True)
+    (d / "snapshot.json").write_text('{"schema": 1, "devices": {}}', encoding="utf-8")
+    return d
+
+
+def test_a_label_finds_the_snapshot_so_nobody_pastes_a_path(tmp_path):
+    from pathlib import Path
+
+    from nethelp.tools.snapdiff.cli import resolve_snapshot
+
+    runs = tmp_path / "runs"
+    want = run_dir(runs, "2026-12-26T2231Z-snap-pre")
+    run_dir(runs, "2026-12-26T2300Z-snap-post")
+    assert resolve_snapshot(Path("pre"), runs) == want / "snapshot.json"
+
+
+def test_the_newest_snapshot_with_that_label_wins(tmp_path):
+    from pathlib import Path
+
+    from nethelp.tools.snapdiff.cli import resolve_snapshot
+
+    runs = tmp_path / "runs"
+    run_dir(runs, "2026-12-25T1000Z-snap-pre")
+    newer = run_dir(runs, "2026-12-26T1000Z-snap-pre")
+    assert resolve_snapshot(Path("pre"), runs) == newer / "snapshot.json"
+
+
+def test_last_means_the_most_recent_whatever_it_is_called(tmp_path):
+    from pathlib import Path
+
+    from nethelp.tools.snapdiff.cli import resolve_snapshot
+
+    runs = tmp_path / "runs"
+    run_dir(runs, "2026-12-25T1000Z-snap-pre")
+    newest = run_dir(runs, "2026-12-26T1000Z-health-")
+    assert resolve_snapshot(Path("last"), runs) == newest / "snapshot.json"
+
+
+def test_a_path_still_works(tmp_path):
+
+    from nethelp.tools.snapdiff.cli import resolve_snapshot
+
+    runs = tmp_path / "runs"
+    d = run_dir(runs, "2026-12-26T2231Z-snap-pre")
+    assert resolve_snapshot(d / "snapshot.json", runs) == d / "snapshot.json"
+    assert resolve_snapshot(d, runs) == d / "snapshot.json"
+
+
+def test_an_unknown_label_lists_the_real_ones_without_the_timestamp(tmp_path):
+    from pathlib import Path
+
+    from nethelp.tools.snapdiff.cli import resolve_snapshot
+
+    runs = tmp_path / "runs"
+    run_dir(runs, "2026-12-26T2231Z-snap-pre-change")
+    with pytest.raises(SystemExit) as exc:
+        resolve_snapshot(Path("nope"), runs)
+    # The stamp has hyphens of its own, so a naive split reports 'snap-pre-change'.
+    assert "pre-change" in str(exc.value)
+    assert "2026" not in str(exc.value)

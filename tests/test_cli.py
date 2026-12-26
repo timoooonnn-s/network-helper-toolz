@@ -399,3 +399,83 @@ def test_preflight_names_free_space_as_unchecked(base, capsys):
 def test_preflight_flags_an_smlt_with_no_vist(base, capsys):
     nh("preflight", *base, "-d", LAB[0], "--no-log")
     assert "no peer to carry them" in capsys.readouterr().out
+
+
+# --- selection ------------------------------------------------------------
+
+
+def test_list_prints_the_selection_and_reads_nothing(inventory, capsys):
+    # No --offline and no credentials: if it touched a device this would hang
+    # or fail, so passing proves it stopped at the inventory.
+    code = nh("health", "-i", str(inventory), "--site", "lab", "--list")
+    out = capsys.readouterr().out
+    assert "4 switch(es) selected" in out
+    assert LAB[0] in out
+    assert code == 0
+
+
+def test_a_device_list_can_come_from_a_file(inventory, tmp_path, capsys):
+    listing = tmp_path / "hosts.txt"
+    listing.write_text(f"# the window list\n{LAB[0]}\n{LAB[3]}  # the odd one\n", encoding="utf-8")
+    nh("health", "-i", str(inventory), "-d", f"@{listing}", "--list")
+    out = capsys.readouterr().out
+    assert "2 switch(es) selected" in out
+    assert LAB[1] not in out
+
+
+def test_a_missing_device_file_says_so(inventory, tmp_path, capsys):
+    assert nh("health", "-i", str(inventory), "-d", f"@{tmp_path / 'nope.txt'}", "--list") != 0
+    assert "no such file" in capsys.readouterr().err
+
+
+def test_where_needs_a_key_and_a_value(inventory, capsys):
+    assert nh("health", "-i", str(inventory), "--where", "nokey", "--list") != 0
+    assert "KEY=VALUE" in capsys.readouterr().err
+
+
+def test_exclude_drops_switches_from_the_selection(inventory, capsys):
+    nh("health", "-i", str(inventory), "--site", "lab", "--exclude", "*fe-04", "--list")
+    out = capsys.readouterr().out
+    assert "3 switch(es) selected" in out
+    assert LAB[3] not in out
+
+
+def test_snap_suggests_a_diff_command_that_keeps_the_whole_selection(base, tmp_path, capsys):
+    # A suggested command that drops half the filter reads as correct and
+    # selects something else.
+    nh(
+        "snap",
+        *base,
+        "--site",
+        "lab",
+        "--exclude",
+        "*fe-04",
+        "--label",
+        "pre",
+        "-o",
+        str(tmp_path / "runs"),
+    )
+    out = capsys.readouterr().out
+    assert "nh diff pre --now" in out
+    assert "--site lab" in out
+    assert "--exclude '*fe-04'" in out, "a glob must be quoted or the shell expands it"
+    assert f"-o {tmp_path / 'runs'}" in out
+
+
+def test_diff_finds_the_snapshot_by_its_label(base, tmp_path, capsys):
+    runs = tmp_path / "runs"
+    nh("snap", *base, "--site", "lab", "--label", "pre", "-o", str(runs))
+    capsys.readouterr()
+    code = nh("diff", "pre", "--now", *base, "--site", "lab", "--no-log", "-o", str(runs))
+    assert "RESULT: IDENTICAL" in capsys.readouterr().out
+    assert code == 0
+
+
+def test_diff_says_which_labels_exist_when_the_one_given_does_not(base, tmp_path, capsys):
+    runs = tmp_path / "runs"
+    nh("snap", *base, "--site", "lab", "--label", "pre", "-o", str(runs))
+    capsys.readouterr()
+    assert nh("diff", "nope", "--now", *base, "--site", "lab", "-o", str(runs)) != 0
+    err = capsys.readouterr().err
+    assert "pre" in err
+    assert "2026" not in err, "the timestamp is not part of the label"

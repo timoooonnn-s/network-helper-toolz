@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -34,11 +35,12 @@ second did not, every MAC would otherwise look deleted.
 
 EPILOG = """\
 examples:
-  nh diff runs/<pre>/snapshot.json runs/<post>/snapshot.json
-  nh diff runs/<pre>/snapshot.json --now --site dc1       read again and compare
-  nh diff a.json b.json --only ports,lldp_neighbors       just those groups
-  nh diff a.json b.json --with macs                       include the MAC tables
-  nh diff a.json b.json --json                            machine-readable
+  nh diff pre --now --site dc1          the usual one: read again, compare to 'pre'
+  nh diff last --now --site dc1         ... against whatever was snapped last
+  nh diff pre post                      two snapshots you already took
+  nh diff pre post --only ports,lldp_neighbors       just those groups
+  nh diff pre post --with macs                       include the MAC tables
+  nh diff runs/2026-12-26T2231Z-snap-pre/snapshot.json ...   a path still works
 
 exit: 0 identical · 1 something changed · 2 the comparison has a gap
 """
@@ -57,7 +59,9 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         "after",
         type=Path,
         nargs="?",
-        help="the later snapshot.json; omit it and pass --now to read the switches again",
+        metavar="AFTER",
+        help="the later snapshot, same forms as BEFORE; omit it and pass --now to read "
+        "the switches again",
     )
     parser.add_argument(
         "--now",
@@ -90,6 +94,59 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     add_run_mode(parser)
     add_output(parser)
     parser.set_defaults(handler=run_diff)
+
+
+#: `2026-12-26T2231Z-snap-pre` -> tool `snap`, label `pre`. The timestamp has
+#: hyphens, so splitting on them counts the date as part of the name.
+RUN_DIR = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{4}Z-(?P<tool>[^-]+)-(?P<label>.+)$")
+
+
+def resolve_snapshot(ref: Path, runs_dir: Path) -> Path:
+    """A snapshot from a path, a run directory, a label, or `last`.
+
+    Nobody should have to go and find
+    `runs/2026-12-26T2231Z-snap-pre/snapshot.json` and paste it. The label you
+    gave `nh snap --label pre` is the name you remember, so that is what this
+    takes: `nh diff pre --now`.
+    """
+    if ref.is_file():
+        return ref
+    if (ref / "snapshot.json").is_file():
+        return ref / "snapshot.json"
+    if ref.exists():
+        sys.exit(f"{ref} is not a snapshot and holds no snapshot.json")
+
+    label = str(ref)
+    if "/" in label or label.endswith(".json"):
+        # It was meant as a path, so say that rather than hunting for a label
+        # that happens to contain a slash.
+        sys.exit(f"no such snapshot: {ref}")
+
+    if not runs_dir.is_dir():
+        sys.exit(
+            f"no snapshot at {ref}, and no run directory at {runs_dir} to look for the "
+            f"label {label!r} in (-o sets where runs are kept)"
+        )
+    found = sorted(
+        (p for p in runs_dir.glob("*/snapshot.json")),
+        key=lambda p: p.parent.name,
+        reverse=True,
+    )
+    if label in {"last", "latest"}:
+        if not found:
+            sys.exit(f"no snapshot under {runs_dir} yet - run `nh snap --label pre` first")
+        return found[0]
+    # A run directory is <stamp>-<tool>-<label>, and the stamp has hyphens of
+    # its own, so the label is taken by matching the stamp rather than by
+    # counting separators.
+    matching = [p for p in found if p.parent.name.endswith(f"-{label}")]
+    if not matching:
+        labels = sorted({m["label"] for p in found if (m := RUN_DIR.match(p.parent.name))})
+        sys.exit(
+            f"no snapshot labelled {label!r} under {runs_dir}."
+            + (f" Labels there: {', '.join(labels)}" if labels else " There are none yet.")
+        )
+    return matching[0]
 
 
 def _load(path: Path) -> dict[str, Any]:
@@ -254,8 +311,8 @@ def run_diff(args: argparse.Namespace) -> int:
     if args.after is not None and args.now:
         sys.exit("--now reads the second side itself; do not also give AFTER")
 
-    before = _load(args.before)
-    after = _read_now(args) if args.now else _load(args.after)
+    before = _load(resolve_snapshot(args.before, args.runs_dir))
+    after = _read_now(args) if args.now else _load(resolve_snapshot(args.after, args.runs_dir))
 
     diff = compare(before, after, groups=_groups_filter(args))
     if args.json:

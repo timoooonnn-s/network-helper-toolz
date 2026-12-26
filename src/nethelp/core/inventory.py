@@ -73,6 +73,36 @@ class Node:
         """The `fabric_weft.session` value a runner takes."""
         return Device(self.name, self.host, self.platform, self.console)
 
+    def field(self, name: str) -> Any:
+        """One named value, whether it is a column of its own or a `data:` key.
+
+        This is what makes `--where` work for a column nobody has invented yet:
+        add `upgrade_group: wave-2` to the inventory and it is filterable the
+        same day, with no change here.
+        """
+        key = name.strip().lower()
+        if key in {"name", "hostname"}:
+            return self.name if key == "name" else self.host
+        if key in {"platform"}:
+            return self.platform.value
+        if key in {"site", "role", "release", "console"}:
+            return getattr(self, key)
+        if key in {"group", "groups"}:
+            return list(self.groups)
+        for found, value in self.data.items():
+            if found.strip().lower() == key:
+                return value
+        return None
+
+    @property
+    def fields(self) -> list[str]:
+        """Every name `field()` would answer to on this node, for an error
+        message that tells somebody what they could have typed."""
+        return sorted(
+            {"name", "hostname", "platform", "site", "role", "release", "groups"}
+            | {str(k) for k in self.data}
+        )
+
     @property
     def vendor_from_name(self) -> str | None:
         """The vendor the hostname claims, or None if it does not parse.
@@ -187,6 +217,20 @@ def _load_csv(p: Path) -> list[Node]:
     return nodes
 
 
+def matches(node: Node, key: str, pattern: str) -> bool:
+    """Does `node`'s `key` match `pattern`? Case-insensitive, globs allowed.
+
+    A list-valued field (groups) matches if any of its entries does, so
+    `--where groups=wave-*` reads the way somebody expects.
+    """
+    value = node.field(key)
+    want = pattern.strip().lower()
+    if value is None:
+        return False
+    candidates = value if isinstance(value, (list, tuple)) else [value]
+    return any(fnmatch.fnmatch(str(v).strip().lower(), want) for v in candidates)
+
+
 def select(
     nodes: Sequence[Node],
     *,
@@ -195,8 +239,16 @@ def select(
     roles: Iterable[str] = (),
     groups: Iterable[str] = (),
     platforms: Iterable[str] = (),
+    where: Iterable[tuple[str, str]] = (),
+    exclude: Iterable[str] = (),
 ) -> list[Node]:
     """The nodes matching every filter given. `names` accepts shell globs.
+
+    Filters of different kinds are ANDed and values within one kind are ORed,
+    so `-d a -d b --site dc1` means "(a or b) and in dc1" - which is how
+    everybody reads it. `exclude` is applied last and always wins: "this
+    upgrade group, except the two that are already done" is the common shape
+    and it cannot be expressed any other way.
 
     An empty filter does not match everything *silently*: a caller that passes
     no filter at all gets the whole list back, which is what a health sweep
@@ -206,6 +258,15 @@ def select(
     names, sites = list(names), [s.lower() for s in sites]
     roles, groups = [r.lower() for r in roles], [g.lower() for g in groups]
     wanted_platforms = {_platform(p, "--platform") for p in platforms}
+    where, exclude = list(where), list(exclude)
+
+    known = {f for n in nodes for f in n.fields}
+    for key, _ in where:
+        if key.strip().lower() not in known:
+            raise InventoryError(
+                f"--where {key}=...: no device in the inventory has a '{key}'. "
+                f"Known: {', '.join(sorted(known))}"
+            )
 
     out = []
     for n in nodes:
@@ -219,9 +280,13 @@ def select(
             continue
         if wanted_platforms and n.platform not in wanted_platforms:
             continue
+        if where and not all(matches(n, key, value) for key, value in where):
+            continue
+        if exclude and any(fnmatch.fnmatch(n.name, pat) for pat in exclude):
+            continue
         out.append(n)
 
-    if not out and (names or sites or roles or groups or wanted_platforms):
+    if not out and (names or sites or roles or groups or wanted_platforms or where):
         asked = ", ".join(
             part
             for part in (
@@ -230,6 +295,7 @@ def select(
                 f"roles={roles}" if roles else "",
                 f"groups={groups}" if groups else "",
                 f"platforms={[p.value for p in wanted_platforms]}" if wanted_platforms else "",
+                f"where={[f'{k}={v}' for k, v in where]}" if where else "",
             )
             if part
         )

@@ -13,17 +13,41 @@ board.
 Python ≥ 3.11 · standard library + PyYAML + fabric-weft · netmiko only for a
 live read · tested against real captures, offline
 
+**Comparing two states is two commands.** Nothing to write, no file to edit:
+
 ```bash
-nh health    --site dc1                   # what is already broken, before you touch anything
-nh preflight --site dc1 --to 9.4.2.0      # is it safe to reboot these, right now
-nh snap      --site dc1 --label pre       # read it and keep the evidence
+nh snap --site dc1 --label pre      # before
+#   ... the change happens ...
+nh diff pre --now --site dc1        # after: what the switches now say differently
+```
+
+`nh snap` prints that second line for you, with your own selection filled in.
+`pre` is the label you gave it - no run path to go and find.
+
+The rest, as you need them:
+
+```bash
+nh health    --site dc1                 # what is already broken, before you touch anything
+nh preflight --site dc1 --to 9.4.2.0    # can these be rebooted right now
+nh where     --site dc1 10.7.35.10      # which switch and port is that on
+nh where     --site dc1 -f macs.txt     # ... or forty of them
+nh dns -f hosts.txt                     # resolve a list
+nh run --site dc1 -c 'show mlt' --parse # one show command, one table
+```
+
+Only when the ticket promised something specific, and you want it asserted
+line by line, do you need the four-step form:
+
+```bash
+nh snap   --site dc1 --label pre
 nh expect --from runs/<run>/snapshot.json -o expected.yaml
 #   ... edit the handful of lines the ticket changes ...
-nh verify --site dc1 --expect expected.yaml    # did the change do what the ticket said
-nh diff   runs/<pre>/snapshot.json --now --site dc1   # or: what changed, nothing declared
-
-nh where  --site dc1 10.7.35.10           # which switch and port is that on
+nh verify --site dc1 --expect expected.yaml
 ```
+
+The difference: `nh diff` tells you **what changed**; `nh verify` tells you
+**whether what the ticket said would happen did**. The first needs nothing
+declared, the second needs you to declare it.
 
 ---
 
@@ -135,6 +159,10 @@ reviewer can read.
 
 See [docs/expectation.md](docs/expectation.md) for every key.
 
+> `nh run` has both `--where` (which switches to read) and `--row-where`
+> (which rows of the table to keep). Same word, different object, so they are
+> spelled differently on purpose.
+
 ---
 
 ## What it checks
@@ -232,7 +260,7 @@ two disagreeing is how a wrong switch clock shows up.
 
 ---
 
-## The inventory
+## The inventory, and picking switches out of it
 
 Device lists are resolved from the inventory, never typed by hand for a real
 change. The Nornir `hosts.yaml` shape is read as it is, so nothing has to be
@@ -242,14 +270,39 @@ rewritten:
 dc1-s1-01:
   hostname: 10.1.1.1
   platform: extreme_vsp
-  groups: [fabric, core]
-  data: {site: dc1, role: bcb, release: 9.4.2}
+  groups: [fabric, core, wave-2]
+  data: {site: dc1, role: bcb, release: 9.4.2, upgrade_group: wave-2, rack: A11}
 ```
 
-A native `devices:` mapping and voss-audit's CSV are also read. Select with
-`-d/--device` (globs), `--site`, `--role`, `--group`, `--platform`; a filter
-that matches nothing **raises**, rather than returning an empty run that would
-report a cheerful zero failures.
+A native `devices:` mapping and voss-audit's CSV are also read.
+
+| | |
+|---|---|
+| `-d NAME` / `-d 'dc1-*'` | one name or a glob, repeatable |
+| `-d @hosts.txt` | the list from the file you reviewed, one per line, `#` comments fine |
+| `--site` `--role` `--group` `--platform` | the named columns, each repeatable |
+| `--where KEY=VALUE` | **any** column or `data:` key, globs allowed, repeatable |
+| `--exclude GLOB` | drop these by name; applied last and always wins |
+| `--list` | print what the selection resolves to and stop, touching nothing |
+
+**Upgrade groups need no new flag.** Put `upgrade_group: wave-2` in `data:`
+(or `wave-2` in `groups:`) and it is filterable the same day:
+
+```bash
+nh preflight --where upgrade_group=wave-2 --list     # check the set first
+nh preflight --where upgrade_group=wave-2 --to 9.4.2.0
+nh preflight --group wave-2 --exclude 'dc1-s1-07'    # minus the one already done
+nh health --where 'rack=A*' --where maintenance_window=sat-2200
+```
+
+Filters of different kinds are ANDed and values within one kind are ORed, so
+`-d a -d b --site dc1` means "(a or b) and in dc1". A filter that matches
+nothing **raises**, rather than returning an empty run that would report a
+cheerful zero failures - and so does a `--where` key no device has, which
+names the keys that do exist.
+
+`--list` exists because checking a filter should never need a run that reads
+devices to find out it was wrong.
 
 Credentials come from the environment (`NH_USERNAME` / `NH_PASSWORD`, and the
 `FE_*`, `SM_*`, `VOSS_*` names the other tools here already use) or are asked
@@ -276,6 +329,10 @@ that its gaps are reported as skips rather than as passes.
 ---
 
 ## Known gaps, stated rather than hidden
+
+Everything blocked on a real device capture is listed in
+**[docs/captures-wanted.md](docs/captures-wanted.md)**, with the exact command
+and why it matters. The short version:
 
 **Optics and DDM are not read.** `show pluggable-optical-modules` (plural - the
 config command is singular) would give light levels and temperature, which is
@@ -350,7 +407,7 @@ cleanly and dies on `ImportError` at the target.
 
 ```bash
 pip install -e '.[dev]'
-python -m pytest        # 266 tests, fully offline, no SSH stack needed
+python -m pytest        # 291 tests, fully offline, no SSH stack needed
 ruff check . && ruff format --check .
 mypy                    # strict on src/
 ```
