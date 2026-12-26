@@ -29,6 +29,7 @@ from nethelp.tools.statecheck.commands import (
 )
 from nethelp.tools.statecheck.expectation import Expectation, ExpectationError
 from nethelp.tools.statecheck.health import health_device, health_fabric
+from nethelp.tools.statecheck.preflight import preflight_device, preflight_fabric
 from nethelp.tools.statecheck.seed import PORT_POLICIES, seed_expectation
 from nethelp.tools.statecheck.snapshot import Snapshot, build_snapshot
 from nethelp.tools.statecheck.verify import unparsed_findings, verify_device
@@ -49,6 +50,29 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     )
     _add_read_args(health)
     health.set_defaults(handler=run_health)
+
+    preflight = subparsers.add_parser(
+        "preflight",
+        help="is it safe to reboot these switches right now (upgrade preflight)",
+        description=(
+            "Whether a particular switch can be taken down, which is not the same question "
+            "as whether the fabric is healthy - and the difference is where upgrade nights "
+            "go wrong. A fabric in perfect health will still lose a service when you reboot "
+            "the only node carrying it. Every rule here is about redundancy: if this switch "
+            "stopped forwarding in the next minute, what has no second path? Nothing it "
+            "reports is a reason not to proceed; it is the list of what you accept when you "
+            "do, which is what a change board asks for."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    _add_read_args(preflight)
+    preflight.add_argument(
+        "--to",
+        dest="target_release",
+        metavar="RELEASE",
+        help="the release you intend to boot, e.g. 9.4.2.0 - checked to be on the switch",
+    )
+    preflight.set_defaults(handler=run_preflight)
 
     snap = subparsers.add_parser(
         "snap",
@@ -231,6 +255,40 @@ def run_health(args: argparse.Namespace) -> int:
                 if device.device == finding.device:
                     device.findings.append(finding)
     return _finish(args=args, result=result, log=log, context={"Mode": "health sweep"})
+
+
+def run_preflight(args: argparse.Namespace) -> int:
+    captures, facts, log = _read(args, "preflight", args.target_release or "")
+    result = RunResult(
+        tool="nh preflight",
+        label=f"safe to reboot{f' onto {args.target_release}' if args.target_release else ''}",
+        started_at=datetime.now(UTC).replace(microsecond=0).isoformat(),
+    )
+    for capture in captures:
+        device = DeviceResult(
+            capture.name, capture.reachable, capture.error, list(capture.warnings)
+        )
+        if capture.reachable:
+            device.findings = preflight_device(
+                facts[capture.name], target_release=args.target_release
+            )
+            device.warnings += facts[capture.name].parse_warnings
+        result.devices.append(device)
+
+    for finding in preflight_fabric(facts):
+        for device in result.devices:
+            if device.device == finding.device:
+                device.findings.append(finding)
+
+    return _finish(
+        args=args,
+        result=result,
+        log=log,
+        context={
+            "Mode": "reboot preflight",
+            **({"Target release": args.target_release} if args.target_release else {}),
+        },
+    )
 
 
 def run_snap(args: argparse.Namespace) -> int:

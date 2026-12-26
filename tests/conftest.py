@@ -69,6 +69,7 @@ def inventory(tmp_path: Path) -> Path:
     for name in LAB:
         body.append(f"  {name}: {{hostname: 10.0.0.1, platform: voss, site: lab, role: access}}")
     body.append(f"  {SPARSE}: {{hostname: 10.0.0.9, platform: voss, site: prod, role: leaf}}")
+    body.append(f"  {PROD_FDB}: {{hostname: 10.0.0.8, platform: voss, site: prod, role: leaf}}")
     p.write_text("\n".join(body) + "\n", encoding="utf-8")
     return p
 

@@ -47,11 +47,14 @@ def test_an_unknown_platform_names_the_known_ones(tmp_path):
 
 
 def test_selection_filters_and_globs(inventory):
+    # Counted against the fixture rather than hard-coded, so adding a capture
+    # to the shared inventory does not break an assertion about globbing.
     nodes = load_inventory(inventory)
+    leaves = [n for n in nodes if n.role == "leaf"]
     assert len(select(nodes, sites=["lab"])) == 4
     assert len(select(nodes, names=["*fe-01"])) == 1
-    assert len(select(nodes, roles=["leaf"])) == 1
-    assert len(select(nodes)) == 5  # no filter means everything
+    assert len(select(nodes, roles=["leaf"])) == len(leaves) > 0
+    assert len(select(nodes)) == len(nodes)  # no filter means everything
 
 
 def test_a_filter_matching_nothing_raises_rather_than_passing_quietly(inventory):

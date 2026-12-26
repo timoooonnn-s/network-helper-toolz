@@ -206,3 +206,196 @@ def test_dns_json_output_parses(capsys):
 def test_an_unknown_check_group_names_the_known_ones(base, capsys):
     assert nh("health", *base, "--groups", "nope", "--no-log") != 0
     assert "unknown check group" in capsys.readouterr().err
+
+
+# --- nh where -------------------------------------------------------------
+
+
+def test_where_finds_nothing_for_an_unknown_mac(base, capsys):
+    code = nh("where", *base, "--site", "lab", "--no-log", "aa:bb:cc:dd:ee:ff")
+    out = capsys.readouterr().out
+    assert "NOT FOUND" in out
+    assert code == 2
+
+
+def test_where_reports_a_fabric_sighting_as_a_direction(base, capsys):
+    code = nh("where", *base, "--site", "lab", "--no-log", "0c:e7:42:7f:01:01")
+    out = capsys.readouterr().out
+    assert "DIRECTION ONLY" in out
+    assert "fe-02" in out
+    # The exit code must not say "found": nothing was located.
+    assert code != 0
+
+
+def test_where_accepts_a_mac_in_any_spelling(base, capsys):
+    nh("where", *base, "--site", "lab", "--no-log", "0ce7.427f.0101")
+    assert "0c:e7:42:7f:01:01" in capsys.readouterr().out
+
+
+def test_where_resolves_an_ip_through_arp_and_names_the_switch(base, capsys):
+    nh("where", *base, "--site", "lab", "--no-log", "192.168.255.2")
+    out = capsys.readouterr().out
+    assert "0c:e7:42:7f:01:01" in out
+    assert "ARP:" in out
+
+
+def test_where_says_when_an_ip_has_no_arp_entry(base, capsys):
+    nh("where", *base, "--site", "lab", "--no-log", "10.99.99.99")
+    assert "no ARP entry" in capsys.readouterr().out
+
+
+def test_where_locates_a_dual_homed_endpoint_on_an_lacp_pair(base, capsys):
+    code = nh(
+        "where", *base, "-d", "prod-vsp7520-fe9.4.2-isid-fdb", "--no-log", "48:df:37:2a:12:9b"
+    )
+    out = capsys.readouterr().out
+    assert "FOUND" in out
+    assert "MLT-408" in out
+    assert code == 0
+
+
+def test_where_reads_the_file_and_the_arguments(base, tmp_path, capsys):
+    listing = tmp_path / "macs.txt"
+    listing.write_text("# a pasted column\n0ce7.427f.0101  some label\n", encoding="utf-8")
+    nh("where", *base, "--site", "lab", "--no-log", "-f", str(listing), "aa:bb:cc:dd:ee:ff")
+    out = capsys.readouterr().out
+    assert "2 target(s)" in out
+    # The comment and the trailing label are stripped, the MAC survives.
+    assert "0c:e7:42:7f:01:01" in out
+    assert "some label" not in out
+    assert "aa:bb:cc:dd:ee:ff" in out
+
+
+def test_where_needs_something_to_look_for(base, capsys):
+    assert nh("where", *base, "--site", "lab", "--no-log") != 0
+    assert "nothing to look for" in capsys.readouterr().err
+
+
+def test_where_does_not_ask_for_arp_when_only_macs_were_given(inventory, capsys):
+    nh(
+        "where",
+        "-i",
+        str(inventory),
+        "-d",
+        LAB[0],
+        "--dry-run",
+        "--no-log",
+        "00:11:22:33:44:55",
+    )
+    assert "show ip arp" not in capsys.readouterr().out
+
+
+# --- nh diff --------------------------------------------------------------
+
+
+def snapshot_at(tmp_path, base, capsys, label):
+    assert nh("snap", *base, "--site", "lab", "--label", label, "-o", str(tmp_path / label)) == 0
+    capsys.readouterr()
+    (run_dir,) = list((tmp_path / label).iterdir())
+    return run_dir / "snapshot.json"
+
+
+def test_diff_of_a_snapshot_with_itself_is_identical(base, tmp_path, capsys):
+    snap = snapshot_at(tmp_path, base, capsys, "pre")
+    code = nh("diff", str(snap), str(snap))
+    out = capsys.readouterr().out
+    assert "RESULT: IDENTICAL" in out
+    assert code == 0
+
+
+def test_diff_reports_a_change_and_exits_one(base, tmp_path, capsys):
+    snap = snapshot_at(tmp_path, base, capsys, "pre")
+    doc = json.loads(snap.read_text())
+    doc["label"] = "post"
+    doc["devices"][LAB[0]]["facts"]["vlans"].append({"vlan_id": 999, "name": "new-service"})
+    after = tmp_path / "after.json"
+    after.write_text(json.dumps(doc))
+    code = nh("diff", str(snap), str(after))
+    out = capsys.readouterr().out
+    assert "RESULT: CHANGED" in out
+    assert "new-service" in out
+    assert code == 1
+
+
+def test_diff_refuses_a_snapshot_of_an_unknown_schema(tmp_path, capsys):
+    bad = tmp_path / "bad.json"
+    bad.write_text('{"schema": 99, "devices": {}}')
+    assert nh("diff", str(bad), str(bad)) != 0
+    assert "schema" in capsys.readouterr().err
+
+
+def test_diff_refuses_something_that_is_not_a_snapshot(tmp_path, capsys):
+    bad = tmp_path / "bad.json"
+    bad.write_text('{"hello": 1}')
+    assert nh("diff", str(bad), str(bad)) != 0
+    assert "not a snapshot" in capsys.readouterr().err
+
+
+def test_diff_needs_two_sides(base, tmp_path, capsys):
+    snap = snapshot_at(tmp_path, base, capsys, "pre")
+    assert nh("diff", str(snap)) != 0
+    assert "--now" in capsys.readouterr().err
+
+
+def test_diff_refuses_both_after_and_now(base, tmp_path, capsys):
+    snap = snapshot_at(tmp_path, base, capsys, "pre")
+    assert nh("diff", str(snap), str(snap), "--now") != 0
+    assert "do not also give AFTER" in capsys.readouterr().err
+
+
+def test_diff_now_reads_the_switches_again(base, tmp_path, capsys):
+    snap = snapshot_at(tmp_path, base, capsys, "pre")
+    code = nh("diff", str(snap), "--now", *base, "--site", "lab", "--no-log")
+    out = capsys.readouterr().out
+    assert "RESULT: IDENTICAL" in out
+    assert code == 0
+
+
+def test_diff_now_with_a_narrower_read_is_incomplete_not_a_pile_of_removals(base, tmp_path, capsys):
+    snap = snapshot_at(tmp_path, base, capsys, "pre")
+    code = nh("diff", str(snap), "--now", *base, "--site", "lab", "--no-log", "--groups", "ports")
+    out = capsys.readouterr().out
+    assert "NOT COMPARABLE" in out
+    assert "RESULT: INCOMPLETE" in out
+    assert code == 2
+
+
+def test_diff_lists_its_groups(capsys):
+    assert nh("diff", "--groups-list") == 0
+    out = capsys.readouterr().out
+    assert "port_states" in out
+    assert "needs --with" in out
+
+
+def test_diff_rejects_an_unknown_group(base, tmp_path, capsys):
+    snap = snapshot_at(tmp_path, base, capsys, "pre")
+    assert nh("diff", str(snap), str(snap), "--only", "nope") != 0
+    assert "unknown fact group" in capsys.readouterr().err
+
+
+# --- nh preflight ---------------------------------------------------------
+
+
+def test_preflight_runs_and_reports(base, capsys):
+    code = nh("preflight", *base, "--site", "lab", "--no-log")
+    out = capsys.readouterr().out
+    assert "nh preflight" in out
+    assert "RESULT:" in out
+    assert code in (0, 1, 2)
+
+
+def test_preflight_checks_the_target_release_is_on_the_box(base, capsys):
+    nh("preflight", *base, "--site", "lab", "--no-log", "--to", "9.9.9.9")
+    out = capsys.readouterr().out
+    assert "9.9.9.9 is not among the releases" in out
+    assert "copy it before the window" in out
+
+
+def test_preflight_names_free_space_as_unchecked(base, capsys):
+    nh("preflight", *base, "--site", "lab", "--no-log")
+    assert "free space on flash is not checked" in capsys.readouterr().out
+
+
+def test_preflight_flags_an_smlt_with_no_vist(base, capsys):
+    nh("preflight", *base, "-d", LAB[0], "--no-log")
+    assert "no peer to carry them" in capsys.readouterr().out

@@ -39,9 +39,10 @@ def build_parser() -> argparse.ArgumentParser:
     from nethelp.tools.bulkrun import cli as bulkrun_cli
     from nethelp.tools.dns import cli as dns_cli
     from nethelp.tools.locate import cli as locate_cli
+    from nethelp.tools.snapdiff import cli as snapdiff_cli
     from nethelp.tools.statecheck import cli as statecheck_cli
 
-    for module in (statecheck_cli, locate_cli, dns_cli, bulkrun_cli):
+    for module in (statecheck_cli, snapdiff_cli, locate_cli, dns_cli, bulkrun_cli):
         module.register(subparsers)
     return parser
 

@@ -233,7 +233,10 @@ def run_where(args: argparse.Namespace) -> int:
         trace.query = f"{trace.query} = {', '.join(trace.macs)} (ARP: {who})"
 
     for query, mac in macs.items():
-        traces.append(Trace(query=query, macs=[mac]))
+        # Echo the canonical spelling when the query used another one: the
+        # switch prints colons, so that is the form to match against its output.
+        label = query if query.lower() == mac else f"{query} = {mac}"
+        traces.append(Trace(query=label, macs=[mac]))
 
     wanted = frozenset(m for t in traces for m in t.macs)
     if wanted:

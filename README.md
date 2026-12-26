@@ -14,11 +14,15 @@ Python ≥ 3.11 · standard library + PyYAML + fabric-weft · netmiko only for a
 live read · tested against real captures, offline
 
 ```bash
-nh health --site dc1                      # what is already broken, before you touch anything
-nh snap   --site dc1 --label pre          # read it and keep the evidence
+nh health    --site dc1                   # what is already broken, before you touch anything
+nh preflight --site dc1 --to 9.4.2.0      # is it safe to reboot these, right now
+nh snap      --site dc1 --label pre       # read it and keep the evidence
 nh expect --from runs/<run>/snapshot.json -o expected.yaml
 #   ... edit the handful of lines the ticket changes ...
 nh verify --site dc1 --expect expected.yaml    # did the change do what the ticket said
+nh diff   runs/<pre>/snapshot.json --now --site dc1   # or: what changed, nothing declared
+
+nh where  --site dc1 10.7.35.10           # which switch and port is that on
 ```
 
 ---
@@ -31,8 +35,41 @@ nh verify --site dc1 --expect expected.yaml    # did the change do what the tick
 | **`nh snap`** | What did these switches look like just now? Fabric Engine has no configuration rollback, so this capture **is** the rollback reference - and it is what an expectation is seeded from. |
 | **`nh expect`** | Turn a snapshot into a commented YAML expectation that says what is already true, for you to edit. |
 | **`nh verify`** | Did the change produce the state the ticket promised? Pass, fail or incomplete per assertion, with the command each finding came from. The **read** step of generate / read / apply. |
+| **`nh diff`** | What changed between two snapshots, with nothing declared. Drift detection, and the quickest post-change check because no expectation has to be written. `--now` re-reads the switches and compares. |
+| **`nh preflight`** | Can **this** node be rebooted right now? Not the same question as whether the fabric is healthy, and the difference is where upgrade nights go wrong. |
+| **`nh where`** | Which switch and which port is this MAC, IP or hostname on? |
 | **`nh dns`** | Resolve a lot of names or addresses, taking the list from a file, a pipe, the command line, a CIDR, or the inventory. |
 | **`nh run`** | Send one read-only show command to many switches, optionally parsed into a single table you can sort, filter and export. |
+
+### `nh where`, and why it is not just grep
+
+A MAC appears in the forwarding table of nearly every switch in its service,
+and all but one of those rows is the switch telling you **which way it
+forwards**, not where the device is. Reading a MAC table and believing the
+first hit is how you end up at the wrong patch panel. So every sighting is
+placed, and only one placement means "here":
+
+| | |
+|---|---|
+| `edge` | a front port with nothing switch-like behind it. **This is the answer.** |
+| `behind-switch` | a front port whose LLDP neighbour is a switch - it is further down |
+| `uplink` | an NNI or an MLT towards the fabric: a direction, nothing more |
+| `fabric` | learned over SPB from another BEB, which the row names |
+| `ist-peer` | on the vIST peer's leg; this switch forwards for it, does not own it |
+| `self` / `cpu` | the switch's own address |
+
+Anything but `edge` is reported as a direction **and names the next place to
+look**. Both MAC tables are read, because on a flex-UNI port the switch learns
+end devices in the I-SID table and *not* in the VLAN one.
+
+An MLT is not automatically an uplink: a `LOCAL` I-SID entry on `u:MLT-408` is
+a dual-homed server on an LACP pair, which is precisely the thing people are
+hunting. A MAC is accepted in every spelling anybody pastes - colons, hyphens,
+dots or none.
+
+**ERS is one hop short.** fabric-weft has no ERS forwarding-table parser, so
+when the trail ends at an ERS access switch `nh where` names that switch and
+says it cannot read it, rather than guessing.
 
 ---
 
@@ -114,6 +151,17 @@ See [docs/expectation.md](docs/expectation.md) for every key.
 | `l3` | The gateway exists, is up, is in the right VRF, and the addresses that matter still resolve in ARP |
 | `fabric` | The service is **advertised into IS-IS**, not merely configured locally. Nickname |
 
+`nh preflight` asks a different question from all of these: not "is this
+correct" but **"if this switch stopped forwarding in the next minute, what has
+no second path?"** A fabric in perfect health still loses a service when you
+reboot the only node carrying it. It reports the pending-commit state, whether
+the release you intend to boot is actually on the box, an SMLT whose peer is
+not there (a single leg wearing two names), a node with too few adjacencies to
+survive being a cut point, a service no other selected node advertises, and a
+count of the access ports that go dark because they are not in an MLT. Nothing
+it reports is a reason not to proceed - it is the list of what you accept when
+you do, which is what a change board actually asks for.
+
 `nh health` adds rules that need **more than one switch in front of them**, and
 that a per-device tool structurally cannot find:
 
@@ -171,6 +219,15 @@ next month must not retroactively change what the switch said. The
 running-config is never written there: it is the one output that carries SNMP
 users and RADIUS keys.
 
+**The execution-time banner is stripped from `raw/`.** Fabric Engine prefixes
+every command with three lines whose only content is a clock - the one line
+guaranteed to differ between two captures and the one line that says nothing
+about the switch. It is removed when `raw/` is written, so `diff`, `vimdiff`
+and whatever else is to hand are useful on a run directory without being told
+to ignore anything. `--raw-verbatim` keeps it. The time is still recoverable
+in code (`rawtext.banner_time`): `run.log` records when *we* asked, and those
+two disagreeing is how a wrong switch clock shows up.
+
 `--no-log` skips the directory entirely.
 
 ---
@@ -220,6 +277,14 @@ that its gaps are reported as skips rather than as passes.
 
 ## Known gaps, stated rather than hidden
 
+**Optics and DDM are not read.** `show pluggable-optical-modules` (plural - the
+config command is singular) would give light levels and temperature, which is
+what you want before an upgrade and when a link flaps. There is no parser and
+no capture to write one against. Worth knowing before you enable it: DDM
+monitoring defaults to **disabled**, and when enabled **the port goes down on
+any alarm**, so do not switch it on against production just to produce a
+capture.
+
 **`show vlacp interface` is captured but not parsed.** fabric-weft has no VLACP
 parser and no capture of that command exists in its fixtures, so there is
 nothing to write one against. The command is sent anyway - it costs nothing and
@@ -259,11 +324,33 @@ spellings; remove it once the library settles on one.
 
 ---
 
+## Getting it onto the RHEL host
+
+The production runtime has no internet and an internal mirror that does not
+carry fabric-weft, so `pip install -e` is not available where the suite is
+actually needed. `tools/make-bundle.py` packs the suite **and** fabric-weft
+into one self-extracting ASCII file:
+
+```bash
+python3 tools/make-bundle.py          # -> dist/network-helper-toolz-bundle-<versions>.py
+```
+
+Copy that one file over and run it. It unpacks into `./network-helper-toolz`
+(or updates a copy that is already there), never touches the site's own
+`runs/`, `snapshots/` or inventories, and carries a SHA-256 so a damaged
+attachment is caught before anything is written. Unpacking needs Python 3.8 and
+nothing else.
+
+Adapted from `pre-migration-checker`, which solved this first. One change: an
+untracked `.py` that would be left out while the code importing it is packed is
+an **error**, not a warning - it otherwise produces a bundle that unpacks
+cleanly and dies on `ImportError` at the target.
+
 ## Development
 
 ```bash
 pip install -e '.[dev]'
-python -m pytest        # 171 tests, fully offline, no SSH stack needed
+python -m pytest        # 266 tests, fully offline, no SSH stack needed
 ruff check . && ruff format --check .
 mypy                    # strict on src/
 ```

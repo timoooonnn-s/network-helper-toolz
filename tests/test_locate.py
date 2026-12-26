@@ -7,6 +7,8 @@ those rows says which way the switch forwards.
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 
 from nethelp.tools.locate.trace import (
@@ -159,8 +161,13 @@ def test_an_ip_nobody_has_arped_resolves_to_nothing(factory):
 # --- ranking and wording --------------------------------------------------
 
 
-def sighting(placement: Placement, **kwargs) -> Sighting:
-    base = {"device": "a", "mac": "aa:bb:cc:dd:ee:ff", "interface": "Port-1/1", "port": "1/1"}
+def sighting(placement: Placement, **kwargs: Any) -> Sighting:
+    base: dict[str, Any] = {
+        "device": "a",
+        "mac": "aa:bb:cc:dd:ee:ff",
+        "interface": "Port-1/1",
+        "port": "1/1",
+    }
     base.update(kwargs)
     return Sighting(placement=placement, **base)
 
