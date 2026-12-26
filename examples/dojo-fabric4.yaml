@@ -1,0 +1,44 @@
+# The fabric-dojo `fabric4` lab: a core pair with two dual-homed edges, four
+# L2 VSNs, eight VPCS hosts. Built by `./labbuild build fabric4`, reset to a
+# known-good state with `./dojo reset`.
+#
+#   NH_USERNAME=rwa NH_PASSWORD=... nh health -i examples/dojo-fabric4.yaml
+#
+# The whole lab is disposable, so this is the one inventory where a live run
+# costs nothing to get wrong.
+devices:
+  fe-01:
+    hostname: 10.99.0.11
+    platform: voss
+    site: dojo
+    role: core
+    release: 9.4.0.0
+    groups: [fabric, core, wave-1]
+    data: {upgrade_group: wave-1, nickname: "0.00.11", topology: fabric4}
+
+  fe-02:
+    hostname: 10.99.0.12
+    platform: voss
+    site: dojo
+    role: core
+    release: 9.4.0.0
+    groups: [fabric, core, wave-1]
+    data: {upgrade_group: wave-1, nickname: "0.00.12", topology: fabric4}
+
+  fe-03:
+    hostname: 10.99.0.13
+    platform: voss
+    site: dojo
+    role: edge
+    release: 9.4.0.0
+    groups: [fabric, edge, wave-2]
+    data: {upgrade_group: wave-2, nickname: "0.00.13", topology: fabric4}
+
+  fe-04:
+    hostname: 10.99.0.14
+    platform: voss
+    site: dojo
+    role: edge
+    release: 9.4.0.0
+    groups: [fabric, edge, wave-2]
+    data: {upgrade_group: wave-2, nickname: "0.00.14", topology: fabric4}
