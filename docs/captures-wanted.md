@@ -218,3 +218,36 @@ both say the opposite, and they disagree with each other about which variant is
 legacy. `infra/conventions.yaml` carries the notes' version with
 `disputed: true`, and every finding that would depend on the environment label
 says so instead of asserting it. Settle it and set `disputed: false`.
+
+
+## From a working DvR domain (added 2026-12-26, highest value)
+
+Every DvR capture in `fabric-weft` comes from the fabric-dojo lab, whose domain
+never paired - `show dvr members` says `1 out of 4` on every node and
+`show dvr host-entries` says `Remote: 0 out of 0`. So there is no real output
+anywhere of DvR actually *working*, and the healthy case is currently covered by
+reconstructed files in `tests/reconstructed/`.
+
+From **one Controller in a paired production domain**, ideally one that is not
+the node owning the host:
+
+```
+show dvr members
+show dvr host-entries
+show dvr backbone-members
+```
+
+What is needed from them, and why:
+
+| | |
+|---|---|
+| `show dvr members` with `<n> out of <n>` | the signal that one node can answer for the domain, so `nh where` reads one switch and stops. Currently only the failing form has ever been seen |
+| `show dvr host-entries` with `Remote:` greater than zero | a real **distributed** row. This is the one that matters: a peer's host is `DYNAMIC` too, and its `PORT` is this node's own uplink. The rule that only `NEXT HOP == the answering node` means a real port is written from the documentation and a reconstruction, not from output |
+| A row whose `NEXT HOP` is some other node | to confirm the spelling of the name, which `nh where` compares against |
+
+Also useful, if a Leaf is reachable: the same three from a **Leaf**, to confirm
+whether a Leaf holds the domain's entries or only a path to its Controllers.
+Nothing here has ever been read from a working Leaf.
+
+Please keep real hostnames and addresses out of them, as everywhere else - the
+column positions are what matter, not the values.
