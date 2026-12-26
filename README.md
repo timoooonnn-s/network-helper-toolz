@@ -95,54 +95,65 @@ dots or none.
 when the trail ends at an ERS access switch `nh where` names that switch and
 says it cannot read it, rather than guessing.
 
-#### An IP in a DvR estate is a search, not a lookup
+#### An IP in a DvR estate: usually one switch, and it says when it is not
 
 In a DvR estate the Controllers hold the routing interfaces, so an edge switch
 has no ARP table to ask and ARP alone answers nothing anywhere.
-`show dvr host-entries` is where the mapping lives - with a trap measured on a
-live 9.4 Controller pair, not read anywhere:
+`show dvr host-entries` is where the mapping lives.
 
-> **A DvR node answers only for the hosts on its own UNI ports.** fe-01 held
-> `10.10.40.1`, fe-02 held `10.10.40.2`, and `show dvr host-entries ipv4
-> 10.10.40.2` asked on fe-01 answered `0 out of 2`. Not a pointer to fe-02, not
-> an error - an empty table that reads exactly like *"that host does not
-> exist"*.
+**Normally one node per domain is enough.** A node that has paired with the
+domain holds the entries its peers distributed, so its host table is the
+domain's and not just its own - and `nh where` stops there rather than logging
+in to anything else. It does not take that on trust: `show dvr members` prints
+`<resolved> out of <total>`, and when those match the search is complete from
+that one answer.
 
-So `nh where` asks **every** DvR node in the selection and merges the answers,
-and it will not report absence from a partial search. The dangerous case is not
-an unreachable switch, which is obvious; it is a search that *succeeds*: select
-one Controller of a pair, ask for the other one's host, and everything works -
-one node, reachable, answering normally, finding nothing.
-
-The only thing that exposes it is the domain's own member count, so `nh where`
-reads `show dvr members` too and compares. A search that covered fewer nodes
-than the domain claims, or that could not read one, or whose answer names a
-node that was not selected, is **`INCOMPLETE`** and exits 2 - never
-`NOT FOUND`:
+When they do not match, one node knows only the hosts on its own ports, and
+`nh where` says so instead of reporting absence:
 
 ```
 INCOMPLETE      10.10.40.2
                 not in ARP, and not in DvR on the 1 node(s) asked - this DvR
-                search was partial - only 1 of the domain's 2 DvR node(s) were
-                asked. A node answers only for hosts on its own ports, so this
-                is not absence
+                search was partial - only 1 of the domain's 4 DvR node(s) were
+                asked
+                note: fe-01 has paired with no other DvR node (Remote: 0 out of
+                0), so each knows only its own ports. In a working domain one
+                node answers for all of them - this one is not distributing
 ```
 
-Asked across the whole domain, the same question is answered from the node that
-really owns the host, and the port is one you can go and look at - a DvR node
-learns a host on its own UNI port and nowhere else, so only on its own entry
-does the port mean the access port rather than a direction:
+Those are two different problems and the tool separates them, because "ask more
+switches" is the wrong advice when the real fault is that DvR distribution is
+down. A search is `INCOMPLETE` - never `NOT FOUND` - when a node could not be
+read, or when no node could answer for the domain and not all of them were
+asked.
+
+**A distributed entry is not a local one.** On a paired node a peer's host
+appears as `DYNAMIC … PORT 1/1 … NEXT HOP fe-02`, where `1/1` is *this* node's
+fabric uplink. Only an entry whose `NEXT HOP` is the answering node itself has a
+port worth walking to; everything else is a direction that names the node to ask
+next. Reading `DYNAMIC` alone as "learned here" reports a real switch and a real
+port with the host on neither.
+
+#### Without DvR it works the same way
+
+Office estates with no DvR need nothing special: the IP is resolved through the
+switches' own ARP and the MAC is then placed by the forwarding tables, exactly as
+before. No DvR node in the selection means no DvR step and no DvR caveats.
 
 ```
-FOUND           10.10.40.2 = 00:50:79:66:68:07 (DvR: fe-02; ARP: fe-02)
-                on fe-02 port 1/4 (I-SID 20040), from that node's own DvR
-                host-entries - it learned the host on its own UNI port, so the
-                port is real
+DIRECTION ONLY  192.168.255.2 = 0c:e7:42:7f:01:01 (ARP: fe-01, fe-02)
+                not on any switch that was read: fe-01 learned it over the
+                fabric from fe-02. Look there
 ```
 
-ARP is still read and still merged: a node can hold an ARP entry for a host DvR
-has not distributed yet, and outside a DvR estate it is the only answer there
-is.
+The one requirement is that **something in the selection routes for the
+address** - a switch only has an ARP entry for a subnet it is the gateway for.
+If the gateway is a firewall or a router rather than one of these switches, the
+IP cannot be resolved on the switches at all; give `nh where` the MAC instead,
+which needs no gateway.
+
+ARP is read and merged in both cases: a node can hold an ARP entry for a host
+DvR has not distributed yet.
 
 ---
 

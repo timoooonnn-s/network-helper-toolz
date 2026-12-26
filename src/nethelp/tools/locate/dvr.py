@@ -108,6 +108,20 @@ class DvrSearch:
     domain_size: int | None = None
     """How many members the domain says it has, from `show dvr members`."""
 
+    authoritative: tuple[str, ...] = ()
+    """Nodes that have resolved the WHOLE domain, and so answer for all of it.
+
+    This is what makes asking one switch enough. A node that has paired with
+    every member holds the entries distributed from them - its host table is the
+    domain's, not just its own - so one such answer settles the question and
+    there is no reason to log in anywhere else.
+    """
+
+    islands: tuple[str, ...] = ()
+    """Nodes that answered but have paired with nobody, so they know only their
+    own ports. An island's silence about a host is not evidence about the host.
+    """
+
     @property
     def in_a_dvr_estate(self) -> bool:
         return bool(self.asked or self.silent)
@@ -127,6 +141,11 @@ class DvrSearch:
         answering `0 out of 2`. Only the domain's own member count shows that
         half the estate was never asked.
         """
+        # One node that can see the whole domain is a complete search: it holds
+        # what the others distributed. Only when no such node answered does it
+        # matter how many were asked.
+        if self.authoritative:
+            return not self.silent
         return not (self.silent or self.elsewhere or self.short_of_the_domain)
 
     @property
@@ -151,22 +170,50 @@ class DvrSearch:
                 seen.setdefault(hit.mac.lower(), None)
         return tuple(seen)
 
+    def health_note(self) -> str | None:
+        """A broken domain, which is true whether or not the search was partial.
+
+        A node reporting `Remote: 0 out of 0` has paired with nobody, so it
+        answers only for its own ports. Asking every such node still covers the
+        estate - the union of their own ports is all the ports - so this is not
+        a completeness problem and must not be reported as one. It is worth
+        saying anyway: in production it means DvR distribution is down, which is
+        a fault of its own and the reason one switch was not enough.
+        """
+        if not self.islands or self.authoritative:
+            return None
+        names = ", ".join(sorted(self.islands))
+        has = "has" if len(self.islands) == 1 else "have"
+        return (
+            f"{names} {has} paired with no other DvR node (Remote: 0 out of 0), so each knows "
+            f"only its own ports. In a working domain one node answers for all of them - this "
+            f"one is not distributing"
+        )
+
     def caveat(self) -> str | None:
-        """The sentence that has to be printed when the search was partial."""
+        """The sentence that has to be printed when the search was partial.
+
+        Silence from a node that could not be read always counts. The other two
+        reasons do not apply once a node has answered for the whole domain: it
+        holds what the rest distributed, so neither the number of nodes asked
+        nor a name it points at leaves anything unsearched.
+        """
         parts = []
         if self.silent:
             parts.append(
                 f"{len(self.silent)} DvR node(s) could not be read "
                 f"({', '.join(sorted(self.silent))})"
             )
-        if self.elsewhere:
-            parts.append(
-                f"an answer names {', '.join(sorted(self.elsewhere))}, which was not asked"
-            )
-        if self.short_of_the_domain:
-            parts.append(
-                f"only {len(self.asked)} of the domain's {self.domain_size} DvR node(s) were asked"
-            )
+        if not self.authoritative:
+            if self.elsewhere:
+                parts.append(
+                    f"an answer names {', '.join(sorted(self.elsewhere))}, which was not asked"
+                )
+            if self.short_of_the_domain:
+                parts.append(
+                    f"only {len(self.asked)} of the domain's {self.domain_size} "
+                    f"DvR node(s) were asked"
+                )
         if not parts:
             return None
         return (
@@ -218,6 +265,36 @@ def domain_size(facts_by_device: dict[str, Facts]) -> int | None:
     return max(totals) if totals else None
 
 
+def sees_whole_domain(facts: Facts) -> bool:
+    """Whether this node has resolved every member, and so answers for them all.
+
+    `show dvr members` prints `<resolved> out of <total>`. When they match, the
+    node has paired with the domain and holds the host entries the others
+    distributed - which is why one switch is normally enough and `nh where` does
+    not need to log in to the rest.
+    """
+    for member in facts.records(MEMBERS):
+        resolved = getattr(member, "resolved_here", None)
+        total = getattr(member, "declared_total", None)
+        if resolved is not None and total is not None:
+            return bool(resolved >= total)
+    return False
+
+
+def is_island(facts: Facts) -> bool:
+    """Whether this node holds nothing distributed from anywhere else.
+
+    `Remote: 0 out of 0` in `show dvr host-entries`, which is the lab's state and
+    a fault in production: the node answers only for its own ports, so its
+    silence about a host says nothing about the host.
+    """
+    rows = facts.records(COMMAND)
+    if not rows:
+        return False
+    remote = getattr(rows[0], "remote_total", None)
+    return remote == 0 and not sees_whole_domain(facts)
+
+
 def member_names(facts_by_device: dict[str, Facts]) -> set[str]:
     """Every DvR member name the asked nodes know, as the switches spell them."""
     return {
@@ -232,10 +309,16 @@ def search(facts_by_device: dict[str, Facts], address: str, unread: tuple[str, .
     """Ask every DvR node that was read, and say what was left unasked."""
     hits: list[DvrHit] = []
     asked: list[str] = []
+    whole: list[str] = []
+    alone: list[str] = []
     for device, facts in sorted(facts_by_device.items()):
         if not carries_dvr(facts):
             continue
         asked.append(device)
+        if sees_whole_domain(facts):
+            whole.append(device)
+        elif is_island(facts):
+            alone.append(device)
         for entry in facts.records(COMMAND):
             if (getattr(entry, "address", "") or "") == address:
                 hits.append(_hit(device, entry))
@@ -263,4 +346,6 @@ def search(facts_by_device: dict[str, Facts], address: str, unread: tuple[str, .
         silent=unread,
         elsewhere=tuple(sorted(named)),
         domain_size=domain_size(facts_by_device),
+        authoritative=tuple(whole),
+        islands=tuple(alone),
     )

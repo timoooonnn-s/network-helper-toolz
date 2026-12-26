@@ -14,6 +14,8 @@ asked. Every test here exists to keep that distinction.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from nethelp.core.facts import Facts
@@ -123,3 +125,89 @@ def test_a_node_with_no_dvr_is_not_counted_as_asked(fe01: Facts) -> None:
     found = dvr.search({"fe-9.4-gns3-lab6-fe-01": fe01}, "10.10.40.1", ())
     assert found.asked == ()
     assert not found.in_a_dvr_estate
+
+
+# --- A HEALTHY domain, which no capture anywhere holds yet -------------------
+#
+# Every real DvR capture in this repository comes from the fabric-dojo lab,
+# whose domain never paired: `show dvr members` says `1 out of 4` on every node
+# and `show dvr host-entries` says `Remote: 0 out of 0`. That is a fault, not
+# how DvR behaves, so testing only against those captures would pin the
+# pathology and leave the normal case - one node answering for the whole domain
+# - untested.
+#
+# These two are therefore RECONSTRUCTED: the headers and footers are copied
+# verbatim from the real fe-01 captures, the rows follow the real ones' shape,
+# and only the counts and the remote row are changed to what a paired domain
+# prints. They are here and not in tests/captures because they are not real
+# output, and `docs/captures-wanted.md` asks for the real thing.
+
+
+RECONSTRUCTED = Path(__file__).parent / "reconstructed"
+
+
+def healthy() -> Facts:
+    """One Controller of a paired domain. Reconstructed - see that folder's README."""
+    paired = RunnerFactory("offline", capture_root=RECONSTRUCTED)
+    return read_asks("fe-paired-01", paired, [DVR_ASK, DVR_MEMBERS_ASK])
+
+
+def test_one_node_that_sees_the_whole_domain_is_a_complete_search() -> None:
+    """The answer to "must it log in to every switch?": no, and this is why."""
+    facts = healthy()
+    assert dvr.sees_whole_domain(facts)
+    assert not dvr.is_island(facts)
+
+    one = {"fe-paired-01": facts}
+    found = dvr.search(one, "10.10.40.2", ())
+    assert found.authoritative == ("fe-paired-01",)
+    assert found.complete, "a node that has resolved the whole domain answers for all of it"
+    assert found.caveat() is None
+    # And it places the host on the node that owns it, which it learned by
+    # distribution and not from its own ports.
+    best = found.best
+    assert best is not None
+    assert best.points_at == "fe-02"
+    assert Trace(query="10.10.40.2", dvr=found).verdict != "incomplete"
+
+
+def test_an_island_is_reported_as_a_broken_domain_not_a_narrow_search(
+    controllers: dict[str, Facts],
+) -> None:
+    """The lab's own state, named for what it is.
+
+    Both real Controllers report `Remote: 0 out of 0` and `1 out of 2` members,
+    so neither can answer for the domain however many of them are asked. Telling
+    the user to select more switches would be wrong advice.
+    """
+    for facts in controllers.values():
+        assert dvr.is_island(facts)
+        assert not dvr.sees_whole_domain(facts)
+
+    found = dvr.search(controllers, "10.10.40.99", ())
+    assert found.authoritative == ()
+    assert len(found.islands) == 2
+    # Asking BOTH islands of a two-node domain does cover every port: the union
+    # of their own ports is all of them. So this is complete, and telling the
+    # user to select more switches would be wrong advice.
+    assert found.complete
+    assert found.caveat() is None
+    # The broken domain is still worth saying, as its own fact.
+    note = found.health_note()
+    assert note is not None
+    assert "paired with no other DvR node" in note
+    assert "not distributing" in note
+
+    # One island of the two, however, proves nothing.
+    half = {next(iter(controllers)): next(iter(controllers.values()))}
+    partial = dvr.search(half, "10.10.40.99", ())
+    assert not partial.complete
+    assert Trace(query="10.10.40.99", dvr=partial).verdict == "incomplete"
+
+
+def test_the_footer_counts_are_read(controllers: dict[str, Facts]) -> None:
+    rows = [r for f in controllers.values() for r in f.records(dvr.COMMAND)]
+    assert {r.remote_total for r in rows} == {0}
+    assert {r.home_total for r in rows} == {2}
+    members = [m for f in controllers.values() for m in f.records(dvr.MEMBERS)]
+    assert {(m.resolved_here, m.declared_total) for m in members} == {(1, 2)}

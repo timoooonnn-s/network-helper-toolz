@@ -313,6 +313,12 @@ def run_where(args: argparse.Namespace) -> int:
         caveat = trace.dvr.caveat() if trace.dvr is not None else None
         if caveat and trace.macs:
             print(f"                note: {caveat}")
+        # Printed whether or not the search was partial, and more actionable
+        # than the caveat when both apply: "ask more switches" is the wrong
+        # advice when the real problem is that the domain is not distributing.
+        health = trace.dvr.health_note() if trace.dvr is not None else None
+        if health:
+            print(f"                note: {health}")
         shown = (
             sorted(trace.sightings, key=_row_sort)
             if args.all
