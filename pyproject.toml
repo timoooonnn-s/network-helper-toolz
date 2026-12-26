@@ -1,0 +1,59 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "network-helper-toolz"
+version = "0.1.0"
+description = "Helper tools for a network engineer on an Extreme Fabric Engine estate: health snapshots and change verification"
+readme = "README.md"
+# The work server runs 3.11. fabric-weft's floor is 3.10; this suite does not need to be lower.
+requires-python = ">=3.11"
+dependencies = [
+    "fabric-weft>=0.1.0",
+    "pyyaml>=6,<7",
+]
+
+[project.optional-dependencies]
+# Live reads. The offline path - replaying a capture - needs none of this.
+live = ["fabric-weft[session]"]
+dev = ["pytest>=7", "ruff>=0.4", "mypy>=1.10", "types-PyYAML"]
+
+[project.scripts]
+nh = "nethelp.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+nethelp = ["py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.mypy]
+files = ["src", "tests"]
+python_version = "3.11"
+strict = true
+
+[[tool.mypy.overrides]]
+module = ["netmiko.*", "paramiko.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# Strict typing on the library, not on the tests: a test body annotated for
+# mypy's sake reads worse and proves nothing. The tests still type-check their
+# calls into `src`, which is the part that matters.
+module = ["tests.*"]
+disallow_untyped_defs = false
+disallow_incomplete_defs = false
+disallow_untyped_calls = false
+disallow_any_generics = false

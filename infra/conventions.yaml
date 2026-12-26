@@ -1,0 +1,67 @@
+# Numbering conventions, as data rather than as code.
+#
+# The infrastructure notes say pattern-shaped facts live in a file the code and
+# the tests both read, so that they cannot drift from reality. This is that
+# file. `nethelp.core.conventions` reads it; nothing hardcodes these numbers.
+#
+# ---------------------------------------------------------------------------
+# TODO(verify): THE I-SID PREFIX MAPPING IS CONTRADICTED BY YOUR OWN TOOLS.
+#
+#   infrastructure notes   270/271 = production, 250/251 = non-production
+#                          (271 and 251 current, 270 and 250 legacy)
+#
+#   switch-migrator        250/251 = production, 270/271 = non-production
+#   config.example.yaml:68 (250 and 270 current, 251 and 271 legacy variants)
+#
+#   port-preparer README   250/251 = production, 270/271 = non-production
+#
+# These cannot both be right, and they disagree about which variant is legacy
+# as well as about the environment. Until it is settled, this file carries the
+# infrastructure notes' version, `disputed: true` is set, and every I-SID
+# finding that depends on the environment label says so in the report rather
+# than asserting it.
+#
+# Settle it, set `disputed: false`, and the warnings stop. Do not guess: a
+# generated I-SID in the wrong environment is the kind of error that reaches
+# production and is expensive to unpick.
+# ---------------------------------------------------------------------------
+
+isid:
+  disputed: true
+
+  # The environment each three-digit prefix means. `status` is current/legacy.
+  prefixes:
+    "270": {environment: production, status: legacy}
+    "271": {environment: production, status: current}
+    "250": {environment: non-production, status: legacy}
+    "251": {environment: non-production, status: current}
+    "299": {environment: isolated, status: current}
+
+  # The prefix a new service gets when nothing says otherwise.
+  default_prefix: "271"
+
+  # The last four digits SHOULD equal the VLAN id. "SHOULD" is load-bearing:
+  # real exceptions exist. check_isid() reports a mismatch and never corrects
+  # one. Record genuine exceptions here, each with a reason and a ticket, so
+  # the report stops flagging them.
+  known_exceptions: []
+  #  - isid: 2710735
+  #    vlan: 736
+  #    reason: "migrated from the old scheme, renumbering needs a window"
+  #    ticket: CHG0001234
+
+vlan:
+  # Verified platform constraints. These are not conventions and not opinions.
+  cvlan_uni_max: 4059      # a C-VLAN UNI takes 1-4059; only it can carry an IP interface
+  elan_uni_max: 4094       # ELAN / Switched UNI takes 1-4094
+  vist_vlan: 4050          # conventional vIST VLAN, unique I-SID per cluster
+  ztf_reserved: [4048, 4049, 4051, 4052]   # Zero Touch Fabric claims these
+  vrf_scaling_reserved: [3500, 3998]       # reserved once the vrf-scaling boot flag is on
+
+hostname:
+  # ?? ?? X 00 ??  - building, floor/room, vendor letter, generation, function.
+  # Only the vendor letter is trusted. The function segment is explicitly
+  # untrusted: never branch automation logic on it, derive role from inventory.
+  pattern: '^(?P<building>[^-]{2})-(?P<floor>[^-]{2})-(?P<vendor>[a-z])(?P<gen>\d{2})-(?P<function>.{2})$'
+  vendor_letters: {s: extreme, j: juniper, c: cisco}
+  trusted_segments: [building, floor, vendor]

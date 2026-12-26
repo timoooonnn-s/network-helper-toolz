@@ -1,0 +1,269 @@
+# network-helper-toolz
+
+**Helper tools for the daily work of a network engineer on an Extreme Fabric
+Engine estate.** One CLI, `nh`, a tool per subcommand, one shared core.
+
+**Only `show` commands are ever sent.** No tool here changes a device, and that
+promise is not a word list in this repository - every command goes through
+[fabric-weft](../fabric-engine-parser)'s read-only guard, which refuses
+anything that is not a single read-only command *before* it is sent. `--dry-run`
+prints the exact list a run would send, session setup included, for a change
+board.
+
+Python ≥ 3.11 · standard library + PyYAML + fabric-weft · netmiko only for a
+live read · tested against real captures, offline
+
+```bash
+nh health --site dc1                      # what is already broken, before you touch anything
+nh snap   --site dc1 --label pre          # read it and keep the evidence
+nh expect --from runs/<run>/snapshot.json -o expected.yaml
+#   ... edit the handful of lines the ticket changes ...
+nh verify --site dc1 --expect expected.yaml    # did the change do what the ticket said
+```
+
+---
+
+## What is in here
+
+| Tool | The question it answers |
+|---|---|
+| **`nh health`** | Is anything already broken on these switches? Run before a big change or a software upgrade, so the change does not get blamed for what was already wrong. Needs no expectation file. |
+| **`nh snap`** | What did these switches look like just now? Fabric Engine has no configuration rollback, so this capture **is** the rollback reference - and it is what an expectation is seeded from. |
+| **`nh expect`** | Turn a snapshot into a commented YAML expectation that says what is already true, for you to edit. |
+| **`nh verify`** | Did the change produce the state the ticket promised? Pass, fail or incomplete per assertion, with the command each finding came from. The **read** step of generate / read / apply. |
+| **`nh dns`** | Resolve a lot of names or addresses, taking the list from a file, a pipe, the command line, a CIDR, or the inventory. |
+| **`nh run`** | Send one read-only show command to many switches, optionally parsed into a single table you can sort, filter and export. |
+
+---
+
+## Install
+
+```bash
+python3.11 -m venv .venv && . .venv/bin/activate
+pip install -e ../fabric-engine-parser          # or from the internal mirror
+pip install -e '.[live]'                        # '.[dev]' to work on it
+```
+
+`[live]` pulls netmiko and paramiko, and is needed only to read a real switch.
+Replaying a saved capture - which is how the whole test suite runs - needs
+neither.
+
+> **Note on the dependency name.** `pyproject.toml` asks for `fabric-weft`, and
+> that name on PyPI is not yours. On a host with an index configured, install it
+> from the checkout or the internal mirror explicitly, not by letting pip
+> resolve the name.
+
+---
+
+## The flow this is built around
+
+Changes here are prepared days early, during the approval period, and applied by
+a human inside the window. So the deliverable is a reviewable artefact, not a
+push.
+
+```
+      BEFORE                          AFTER THE PASTE
+  ┌─────────────┐                    ┌──────────────┐
+  │ nh health   │ already broken?    │ nh verify    │ did it do what
+  └─────────────┘                    └──────────────┘ the ticket said?
+  ┌─────────────┐   ┌────────────┐          ▲
+  │ nh snap     │──▶│ nh expect  │──edit────┘
+  └─────────────┘   └────────────┘
+   the rollback      the draft that says
+   reference         what is true today
+```
+
+### Why seed-then-edit
+
+Nobody hand-writes the expected state of a 48-port switch, and a tool that asks
+them to gets an under-specified file that passes everything. So `nh expect`
+writes a draft that already says what is true, with a comment on every section
+saying where it came from:
+
+```yaml
+    # Ports: the admin-up ports as the snapshot found them (26 of 26).
+    # A port the change is supposed to bring up is 'oper: down' here - edit it.
+    ports:
+      "1/1": {admin: up, oper: up}
+      "1/8": {admin: up, oper: down}
+    # LLDP: who is on each port. This is the re-patch check - if a cable
+    # came back in the wrong socket, this is the line that says so.
+    lldp:
+      "1/1": {system_name: fe-02, remote_port: "1/1"}
+```
+
+You change the lines the ticket changes and delete what it does not care about.
+**The diff of that file against the seed is a precise statement of intent** a
+reviewer can read.
+
+See [docs/expectation.md](docs/expectation.md) for every key.
+
+---
+
+## What it checks
+
+| Group | What it proves |
+|---|---|
+| `system` | Release is what you expect, and the switch has not rebooted since the snapshot |
+| `ports` | Admin and operational state, and the port name. A down port's finding carries who last changed it and when |
+| `lacp` | Aggregating, and the **partner's system MAC** - which changes if the port was patched to a different switch |
+| `mlt` | Members, name, operational state, aggregation. vIST and SMLT |
+| `lldp` | Who is on each port and which of their ports it is - the re-patch check |
+| `isis` | Every adjacency UP, and the specific neighbour on a given port |
+| `isid` | The service exists, carries the right VLAN, is bound to the right ports, and has MACs learned on it |
+| `l3` | The gateway exists, is up, is in the right VRF, and the addresses that matter still resolve in ARP |
+| `fabric` | The service is **advertised into IS-IS**, not merely configured locally. Nickname |
+
+`nh health` adds rules that need **more than one switch in front of them**, and
+that a per-device tool structurally cannot find:
+
+- a **release spread** across the selected switches, named per switch, before an upgrade meets it
+- a **duplicate SPBM nickname** - it breaks forwarding and looks consistent from any single node
+- a service **advertised by one node that no other node has discovered**: configured, and not reaching the fabric
+- **LLDP and IS-IS disagreeing** about who is on the same port - one view is stale
+- a **pending software commit** that will reboot the switch onto the previous release when its timer expires
+
+---
+
+## Three rules it will not bend
+
+**A check that could not run is `SKIP`, and never `PASS`.** If the release does
+not have the command, or the account was refused it, nothing was proved. Rolling
+a skip into a pass is the commonest flaw in tools of this kind, so the verdict
+is three-valued:
+
+| Verdict | Exit | Meaning |
+|---|---|---|
+| `PASS` | 0 | Everything asserted was checked and held |
+| `FAIL` | 1 | Something contradicted the expectation, or a switch could not be read |
+| `INCOMPLETE` | 2 | Nothing contradicted it, and some checks did not run |
+
+`--allow-skips` turns `INCOMPLETE` into `PASS`, and the report always says it
+was set.
+
+**A missing subject is `FAIL`, not a skip.** A port in the expectation that the
+switch does not list at all is news: wrong device, wrong slot, or a card that
+did not come back.
+
+**A misspelled key is an error.** `opr: up` would otherwise assert nothing and
+report a cheerful pass, which is the most dangerous thing a verification tool
+can do.
+
+---
+
+## Output
+
+Every run leaves a directory, because the terminal is gone by morning and the
+change record is not:
+
+```
+runs/2026-12-26T2231Z-verify-CHG0012345/
+    run.log        every command sent, in order, with timings
+    report.txt     exactly what the terminal showed
+    report.md      paste-ready evidence for the change record
+    result.json    findings, machine-readable
+    snapshot.json  the state this run read
+    raw/<device>/<command>.txt
+```
+
+`raw/` is the evidence and the rest is interpretation - a parser that improves
+next month must not retroactively change what the switch said. The
+running-config is never written there: it is the one output that carries SNMP
+users and RADIUS keys.
+
+`--no-log` skips the directory entirely.
+
+---
+
+## The inventory
+
+Device lists are resolved from the inventory, never typed by hand for a real
+change. The Nornir `hosts.yaml` shape is read as it is, so nothing has to be
+rewritten:
+
+```yaml
+dc1-s1-01:
+  hostname: 10.1.1.1
+  platform: extreme_vsp
+  groups: [fabric, core]
+  data: {site: dc1, role: bcb, release: 9.4.2}
+```
+
+A native `devices:` mapping and voss-audit's CSV are also read. Select with
+`-d/--device` (globs), `--site`, `--role`, `--group`, `--platform`; a filter
+that matches nothing **raises**, rather than returning an empty run that would
+report a cheerful zero failures.
+
+Credentials come from the environment (`NH_USERNAME` / `NH_PASSWORD`, and the
+`FE_*`, `SM_*`, `VOSS_*` names the other tools here already use) or are asked
+for. They are never read from a file in the repository and never written to one.
+
+---
+
+## Running it offline
+
+Every tool replays a saved capture directory, which is how the test suite runs
+and how you can try any of this with no device anywhere:
+
+```bash
+nh health -i examples/lab-inventory.yaml --offline tests/captures --site lab
+nh run    -i examples/lab-inventory.yaml --offline tests/captures --site lab \
+          -c 'show isis adjacencies' --parse --field port,state,host_name
+```
+
+`tests/captures/` holds real output from a four-node GNS3 fabric and one
+production 8.10 switch. The 8.10 box is there on purpose: only six commands were
+ever captured from it, so it is the release-spread case, and the suite asserts
+that its gaps are reported as skips rather than as passes.
+
+---
+
+## Known gaps, stated rather than hidden
+
+**`show vlacp interface` is captured but not parsed.** fabric-weft has no VLACP
+parser and no capture of that command exists in its fixtures, so there is
+nothing to write one against. The command is sent anyway - it costs nothing and
+puts the raw output in the run directory, which is exactly what a parser needs -
+and `nh verify` reports it as captured-but-unparsed rather than silently passing
+over it. Send a capture and the parser can follow.
+
+**ERS / BOSS is not checked.** fabric-weft reads it through differently named
+parsers that are deliberately outside the command map, so an ERS node needs its
+own command table and its own checks. `nh health` and `nh verify` skip non-VOSS
+devices loudly rather than half-running the Fabric Engine rules against them.
+
+**The I-SID environment mapping is disputed.** The infrastructure notes say
+270/271 is production and 250/251 non-production; `switch-migrator` and
+`port-preparer` both say the opposite. They also disagree about which variant is
+legacy. Until it is settled, `infra/conventions.yaml` carries the notes' version
+with `disputed: true`, and every finding that would depend on the environment
+label says so instead of asserting it. **Settle it and set `disputed: false`.**
+
+**`fabric-weft` reads and writes captures under two different names.** Its
+`tools/capture.py` keeps hyphens (`show_sys-info.txt`) and its `command_slug()`
+collapses them (`show_sys_info.txt`), so a stock `OfflineRunner` cannot replay
+that repository's own fixtures for `show i-sid`, `show virtual-ist`,
+`show sys-info` or `show isis spbm i-sid all`. `CaptureRunner` here reads both
+spellings; remove it once the library settles on one.
+
+---
+
+## Design rules
+
+- **Read-only is enforced in one place**, by the library, not by a word list here.
+- **Per-device isolation.** One unreachable switch is reported and never stops the others.
+- **A rejection is data, not a crash**, and never retried: the answer will not change, and a retry hides a real release or privilege finding behind latency.
+- **Conventions are data, not code** (`infra/conventions.yaml`), so they cannot drift from reality - and they are **reported, never corrected**. Never renumber an existing I-SID to make it conform.
+- **Parallelism is cautious by default.** These runs happen under a named account against production, and looking like a burst to a RADIUS server is its own outage.
+- **No ANSI colour anywhere.** Every report goes to a file as well as a screen.
+
+---
+
+## Development
+
+```bash
+pip install -e '.[dev]'
+python -m pytest        # 171 tests, fully offline, no SSH stack needed
+ruff check . && ruff format --check .
+mypy                    # strict on src/
+```

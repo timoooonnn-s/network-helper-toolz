@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+dist/
+vendor/
+.nethelp-files
+.DS_Store
+# run output: captures and reports are per-run, never committed
+runs/
+snapshots/

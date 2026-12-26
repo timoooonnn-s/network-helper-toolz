@@ -1,0 +1,580 @@
+"""Health rules: what is true of a healthy node whatever the ticket says.
+
+`nh verify` needs an expectation. `nh health` needs nothing - it is the sweep
+you run across a set of switches *before* a big change or a software upgrade, to
+find what is already broken so the change does not get blamed for it.
+
+Two kinds of rule live here:
+
+* **Per device** - things one switch can be wrong about on its own.
+* **Across the run** - things that are only visible with several switches in
+  front of you: a split fabric, a duplicate nickname, a release spread about to
+  meet an upgrade. These are the ones a per-device tool structurally cannot
+  find, and they are the reason this function takes the whole run.
+
+A `WARN` here means "a human should look", not "this is broken". Keeping that
+line honest is what stops the sweep from being ignored: an access port that is
+admin-up and unpatched is normal, and reporting it as a failure every run
+teaches people to skip the report.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+
+from nethelp.core.conventions import check_isid
+from nethelp.core.facts import Facts, index_by
+from nethelp.core.model import Finding, Status
+
+NO_PARTNER = "00:00:00:00:00:00"
+
+#: A link that came up less than this long ago, on a box that has been up much
+#: longer, means something reconverged recently.
+#:
+#: Applied to IS-IS adjacency uptime, which is a duration the switch reports.
+#: It is deliberately *not* applied to a port's `changed_at`, which is a
+#: wall-clock timestamp: a saved capture carries no reference clock, so port
+#: flap detection would be a guess offline and a different answer live. That
+#: belongs to a tool that watches, not to one that reads once.
+RECENT_CHANGE_SECONDS = 15 * 60
+
+
+def _f(
+    device: str,
+    group: str,
+    subject: str,
+    check: str,
+    status: Status,
+    detail: str,
+    command: str,
+    expected: str | None = None,
+    actual: str | None = None,
+) -> Finding:
+    return Finding(
+        device=device,
+        group=group,
+        subject=subject,
+        check=check,
+        status=status,
+        detail=detail,
+        expected=expected,
+        actual=actual,
+        command=command,
+    )
+
+
+def _ok(device: str, group: str, subject: str, check: str, detail: str, command: str) -> Finding:
+    return _f(device, group, subject, check, Status.PASS, detail, command)
+
+
+# --------------------------------------------------------------------------
+# per device
+# --------------------------------------------------------------------------
+
+
+def health_device(facts: Facts) -> list[Finding]:
+    """Every health rule that one switch can answer on its own."""
+    device = facts.device
+    out: list[Finding] = []
+
+    # --- software state -----------------------------------------------------
+    software = facts.software
+    if software is not None:
+        pending = getattr(software, "commit_timeout_minutes", None)
+        auto_commit = getattr(software, "auto_commit", None)
+        if auto_commit is False and pending:
+            # A software commit timer that has not been committed will reboot
+            # the box onto the previous release when it expires. Starting
+            # another change on top of that is how a maintenance window
+            # becomes an incident.
+            out.append(
+                _f(
+                    device,
+                    "system",
+                    "software",
+                    "commit",
+                    Status.FAIL,
+                    f"a software commit is pending with {pending} minute(s) left: this switch "
+                    "will revert to the previous release when the timer expires. Resolve it "
+                    "before changing anything else.",
+                    "show software",
+                    "committed",
+                    f"pending, {pending} min",
+                )
+            )
+
+    # --- IS-IS --------------------------------------------------------------
+    adjacencies = facts.isis_adjacencies
+    command = "show isis adjacencies"
+    if adjacencies:
+        down = [a for a in adjacencies if a.state.upper() != "UP"]
+        if down:
+            out.append(
+                _f(
+                    device,
+                    "isis",
+                    "adjacencies",
+                    "all_up",
+                    Status.FAIL,
+                    f"{len(down)} of {len(adjacencies)} IS-IS adjacencies are not UP: "
+                    + ", ".join(f"{a.interface} {a.state} ({a.host_name})" for a in down),
+                    command,
+                    "all UP",
+                    f"{len(down)} down",
+                )
+            )
+        else:
+            out.append(
+                _ok(
+                    device,
+                    "isis",
+                    "adjacencies",
+                    "all_up",
+                    f"all {len(adjacencies)} IS-IS adjacencies are UP",
+                    command,
+                )
+            )
+        # An adjacency that came up minutes ago on a box that has been up for
+        # days means something reconverged recently.
+        uptime = getattr(facts.sys_info, "uptime", None)
+        if uptime is not None:
+            box_seconds = int(uptime.total_seconds())
+            fresh = [
+                a
+                for a in adjacencies
+                if int(a.uptime.total_seconds()) < RECENT_CHANGE_SECONDS
+                and box_seconds > RECENT_CHANGE_SECONDS * 2
+            ]
+            if fresh:
+                out.append(
+                    _f(
+                        device,
+                        "isis",
+                        "adjacencies",
+                        "stability",
+                        Status.WARN,
+                        f"{len(fresh)} adjacency(ies) came up in the last "
+                        f"{RECENT_CHANGE_SECONDS // 60} minutes on a switch up for "
+                        f"{box_seconds // 3600}h: "
+                        + ", ".join(f"{a.interface} ({a.host_name})" for a in fresh)
+                        + " - something reconverged recently",
+                        command,
+                    )
+                )
+    elif facts.gaps.get(command):
+        out.append(
+            _f(
+                device,
+                "isis",
+                "adjacencies",
+                "all_up",
+                Status.SKIP,
+                f"not checked: {command} {facts.gaps[command]}",
+                command,
+            )
+        )
+    else:
+        out.append(
+            _f(
+                device,
+                "isis",
+                "adjacencies",
+                "count",
+                Status.WARN,
+                "this switch has no IS-IS adjacencies - expected on a node outside the "
+                "fabric, a finding on anything inside it",
+                command,
+                "at least one",
+                "none",
+            )
+        )
+
+    # --- LACP ---------------------------------------------------------------
+    command = "show lacp interface"
+    for port in facts.lacp_ports:
+        partner = (port.partner_oper.system_id or "").lower()
+        # Only ports the switch has actually selected into an aggregator. An
+        # unused access port with no partner is not a finding.
+        selected = port.selected_aggregator_id or port.attached_aggregator_id
+        if selected and partner == NO_PARTNER:
+            out.append(
+                _f(
+                    device,
+                    "lacp",
+                    port.port,
+                    "partner",
+                    Status.FAIL,
+                    f"{port.port} is attached to aggregator {selected} but has no LACP "
+                    "partner - the far end is down, not running LACP, or patched elsewhere",
+                    command,
+                    "a partner",
+                    "none",
+                )
+            )
+        elif selected and not port.aggregating:
+            out.append(
+                _f(
+                    device,
+                    "lacp",
+                    port.port,
+                    "aggregating",
+                    Status.WARN,
+                    f"{port.port} has a partner ({partner}) but is not aggregating - "
+                    "usually a key or speed mismatch with the far end",
+                    command,
+                    "aggregating",
+                    "not aggregating",
+                )
+            )
+
+    # --- MLT and vIST --------------------------------------------------------
+    command = "show mlt"
+    states = index_by(facts.port_states, "port")
+    for mlt in facts.mlts:
+        subject = f"MLT {mlt.mlt_id}"
+        members = tuple(mlt.members or ())
+        if not members:
+            out.append(
+                _f(
+                    device,
+                    "mlt",
+                    subject,
+                    "members",
+                    Status.WARN,
+                    f"{subject} ({mlt.name or 'unnamed'}) has no members - configured but "
+                    "carrying nothing",
+                    command,
+                    "at least one member",
+                    "none",
+                )
+            )
+            continue
+        if getattr(mlt, "lacp_enabled", False) and not mlt.lacp_oper_up:
+            out.append(
+                _f(
+                    device,
+                    "mlt",
+                    subject,
+                    "oper",
+                    Status.FAIL,
+                    f"{subject} ({mlt.name or 'unnamed'}) has LACP enabled but is not "
+                    f"operationally up; members {', '.join(members)}",
+                    command,
+                    "up",
+                    "down",
+                )
+            )
+            continue
+        down = [m for m in members if not getattr(states.get(m), "oper_up", True)]
+        if down and len(down) == len(members):
+            out.append(
+                _f(
+                    device,
+                    "mlt",
+                    subject,
+                    "members",
+                    Status.FAIL,
+                    f"{subject} has no member up ({', '.join(members)})",
+                    command,
+                    "up",
+                    "all down",
+                )
+            )
+        elif down:
+            # A degraded aggregation still forwards, which is exactly why it
+            # gets missed until the second link goes.
+            out.append(
+                _f(
+                    device,
+                    "mlt",
+                    subject,
+                    "members",
+                    Status.WARN,
+                    f"{subject} is degraded: {', '.join(down)} down of {', '.join(members)} - "
+                    "still forwarding, so this will not show up as an outage",
+                    command,
+                    "all members up",
+                    f"{len(down)} down",
+                )
+            )
+
+    vist = facts.virtual_ist
+    if vist is not None:
+        up = getattr(vist, "oper_up", None)
+        if up is False:
+            out.append(
+                _f(
+                    device,
+                    "mlt",
+                    "vIST",
+                    "state",
+                    Status.FAIL,
+                    "the vIST to the cluster peer is down - the pair is split, and an SMLT "
+                    "change on top of this is dangerous",
+                    "show virtual-ist",
+                    "up",
+                    "down",
+                )
+            )
+        elif up:
+            out.append(_ok(device, "mlt", "vIST", "state", "vIST is up", "show virtual-ist"))
+
+    # --- ports ---------------------------------------------------------------
+    command = "show interfaces gigabitEthernet state"
+    port_states = facts.port_states
+    if port_states:
+        # Only ports bound to something: an admin-up, unpatched access port is
+        # normal and reporting all 40 of them buries the two that matter.
+        bound = {r.port for r in facts.port_isids}
+        for mlt in facts.mlts:
+            bound |= set(mlt.members or ())
+        down_bound = [r for r in port_states if r.admin_up and not r.oper_up and r.port in bound]
+        for r in down_bound:
+            why = f" (last changed by {r.reason})" if r.reason else ""
+            out.append(
+                _f(
+                    device,
+                    "ports",
+                    r.port,
+                    "oper",
+                    Status.WARN,
+                    f"{r.port} is admin-up and down, and it is bound to a service or an MLT{why}",
+                    command,
+                    "up",
+                    "down",
+                )
+            )
+    # --- I-SID convention -----------------------------------------------------
+    # Aggregated deliberately. One finding per I-SID buries everything else in
+    # the report on a switch with a dozen services, and the useful unit is
+    # "these do not follow the scheme", not twelve copies of the same sentence.
+    # A VLAN mismatch is reported per I-SID, because each one is its own fact.
+    command = "show i-sid"
+    off_scheme: list[str] = []
+    for isid in facts.isids:
+        if not isinstance(isid.isid, int) or isid.isid >= 15999999:
+            continue  # platform I-SIDs are the fabric's own, not a service
+        verdict = check_isid(isid.isid, isid.vlan_id)
+        if verdict.conforms or verdict.waived:
+            continue
+        if verdict.vlan_from_isid is not None and isid.vlan_id is not None:
+            out.append(
+                _f(
+                    device,
+                    "isid",
+                    f"I-SID {isid.isid}",
+                    "convention",
+                    Status.WARN,
+                    f"{verdict.note}. Reported, not corrected - genuine exceptions exist and "
+                    "are recorded in infra/conventions.yaml with a ticket.",
+                    command,
+                    "271+VLAN",
+                    str(isid.isid),
+                )
+            )
+        else:
+            off_scheme.append(str(isid.isid))
+    if off_scheme:
+        out.append(
+            _f(
+                device,
+                "isid",
+                "numbering",
+                "convention",
+                Status.WARN,
+                f"{len(off_scheme)} I-SID(s) do not follow the 7-digit prefix+VLAN scheme: "
+                + ", ".join(off_scheme)
+                + ". Reported, not corrected.",
+                command,
+                "prefix+VLAN",
+                f"{len(off_scheme)} off-scheme",
+            )
+        )
+
+    # --- service actually in the fabric ----------------------------------------
+    spbm = facts.spbm_isids
+    if spbm and facts.isids:
+        advertised = {r.isid for r in spbm if str(r.origin).lower() == "config"}
+        for isid in facts.isids:
+            if not isinstance(isid.isid, int) or isid.isid >= 15999999:
+                continue
+            if isid.isid not in advertised:
+                out.append(
+                    _f(
+                        device,
+                        "fabric",
+                        f"I-SID {isid.isid}",
+                        "advertised",
+                        Status.FAIL,
+                        f"I-SID {isid.isid} is configured on this switch but is not in its "
+                        "IS-IS database - the service exists locally and does not reach the "
+                        "fabric",
+                        "show isis spbm i-sid all",
+                        "advertised",
+                        "not advertised",
+                    )
+                )
+
+    # --- L3 ---------------------------------------------------------------------
+    command = "show ip interface"
+    for iface in facts.ip_interfaces:
+        if getattr(iface, "admin_enabled", None) and not getattr(iface, "oper_up", True):
+            out.append(
+                _f(
+                    device,
+                    "l3",
+                    iface.interface,
+                    "oper",
+                    Status.FAIL,
+                    f"{iface.interface} ({iface.ip_address}) is enabled but down - the gateway "
+                    "is not serving",
+                    command,
+                    "up",
+                    "down",
+                )
+            )
+    return out
+
+
+# --------------------------------------------------------------------------
+# across the run
+# --------------------------------------------------------------------------
+
+
+def health_fabric(facts_by_device: Mapping[str, Facts]) -> list[Finding]:
+    """Rules that need more than one switch in front of them.
+
+    This is the part a per-device check structurally cannot do, and it is where
+    the sweep earns its place before a big change.
+    """
+    out: list[Finding] = []
+    if len(facts_by_device) < 2:
+        return out
+    scope = "run"
+
+    # --- release spread --------------------------------------------------------
+    releases: dict[str, list[str]] = {}
+    for name, facts in facts_by_device.items():
+        release = getattr(facts.software, "primary_release", None) or getattr(
+            facts.sys_info, "release", None
+        )
+        if release:
+            releases.setdefault(str(release), []).append(name)
+    if len(releases) > 1:
+        spread = "; ".join(
+            f"{rel}: {', '.join(sorted(names))}" for rel, names in sorted(releases.items())
+        )
+        out.append(
+            Finding(
+                scope,
+                "system",
+                "releases",
+                "consistency",
+                Status.WARN,
+                f"{len(releases)} different releases across {len(facts_by_device)} switches "
+                f"({spread}). Command availability and syntax differ between them, so a "
+                "single change artefact may not apply uniformly.",
+                "one release",
+                f"{len(releases)} releases",
+                "show software",
+            )
+        )
+    elif releases:
+        out.append(
+            Finding(
+                scope,
+                "system",
+                "releases",
+                "consistency",
+                Status.PASS,
+                f"all {len(facts_by_device)} switches run {next(iter(releases))}",
+                command="show software",
+            )
+        )
+
+    # --- duplicate SPBM nicknames ------------------------------------------------
+    # A duplicate nickname breaks the fabric and is close to invisible from one
+    # node, because each node shows a consistent-looking table of its own.
+    nick_owners: dict[str, set[str]] = {}
+    for facts in facts_by_device.values():
+        for row in facts.spbm_nicknames:
+            if row.nickname and row.host_name:
+                nick_owners.setdefault(str(row.nickname), set()).add(str(row.host_name))
+    for nickname, owners in sorted(nick_owners.items()):
+        if len(owners) > 1:
+            out.append(
+                Finding(
+                    scope,
+                    "fabric",
+                    f"nickname {nickname}",
+                    "unique",
+                    Status.FAIL,
+                    f"nickname {nickname} is claimed by {', '.join(sorted(owners))} - a "
+                    "duplicate nickname breaks SPBM forwarding and is hard to see from a "
+                    "single node",
+                    "one owner",
+                    f"{len(owners)} owners",
+                    "show isis spbm nick-name",
+                )
+            )
+
+    # --- a service that does not reach the far end ---------------------------------
+    # Node A advertises I-SID X (origin config). Every other node in the run that
+    # is in the same fabric should have discovered it. If none has, the service
+    # is configured and not propagating - which is exactly the failure a
+    # post-change read is for and which no single node reports.
+    advertised: dict[int, str] = {}
+    discovered: dict[int, set[str]] = {}
+    for name, facts in facts_by_device.items():
+        for row in facts.spbm_isids:
+            if not isinstance(row.isid, int) or row.isid >= 15999999:
+                continue
+            origin = str(row.origin).lower()
+            if origin == "config":
+                advertised[row.isid] = name
+            elif origin == "discover":
+                discovered.setdefault(row.isid, set()).add(name)
+    others = len(facts_by_device) - 1
+    for isid, owner in sorted(advertised.items()):
+        seen_by = discovered.get(isid, set()) - {owner}
+        if others and not seen_by:
+            out.append(
+                Finding(
+                    scope,
+                    "fabric",
+                    f"I-SID {isid}",
+                    "reaches_fabric",
+                    Status.FAIL,
+                    f"I-SID {isid} is advertised by {owner} but no other switch in this run "
+                    "has discovered it - the service is not reaching the rest of the fabric",
+                    "discovered elsewhere",
+                    "seen nowhere else",
+                    "show isis spbm i-sid all",
+                )
+            )
+
+    # --- LLDP and IS-IS disagreeing about the same port -----------------------------
+    # Two independent views of the same cable. When they disagree, one of them is
+    # stale, and that is worth knowing before anybody trusts either.
+    for name, facts in facts_by_device.items():
+        lldp = {n.local_port: n.system_name for n in facts.lldp_neighbors if n.system_name}
+        for adj in facts.isis_adjacencies:
+            port = adj.port
+            if not port or port not in lldp:
+                continue
+            if lldp[port] != adj.host_name:
+                out.append(
+                    Finding(
+                        name,
+                        "lldp",
+                        port,
+                        "agreement",
+                        Status.WARN,
+                        f"{port}: LLDP says {lldp[port]}, IS-IS says {adj.host_name}. One view "
+                        "is stale - LLDP ages out slowly, so check which.",
+                        adj.host_name,
+                        lldp[port],
+                        "show lldp neighbor",
+                    )
+                )
+    return out

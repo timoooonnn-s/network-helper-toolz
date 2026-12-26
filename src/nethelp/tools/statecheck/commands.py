@@ -1,0 +1,146 @@
+"""Which commands each check group needs.
+
+Grouped rather than listed flat so a run can ask for part of the picture - a
+port change does not need the unicast FIB - and so a skipped group names
+itself in the report.
+
+`absent_ok` carries the release spread. This estate runs 8.x through 9.4.2 and
+"this command does not exist here" is the commonest single failure; a command
+marked `absent_ok` that is refused produces a skip, and one that is not produces
+a finding, because *that* absence is itself news.
+"""
+
+from __future__ import annotations
+
+from fabric_weft.session import Platform
+
+from nethelp.core.collect import Ask
+
+#: Check groups, in report order. The order is deliberate: physical first, then
+#: aggregation, then the fabric that rides on it, then L3 - which is the order
+#: an engineer troubleshoots in, and the order in which a failure explains the
+#: failures below it.
+GROUPS: dict[str, tuple[Ask, ...]] = {
+    "system": (
+        Ask("show sys-info", "system"),
+        Ask("show software", "system", absent_ok=True),
+    ),
+    "ports": (
+        Ask("show interfaces gigabitEthernet state", "ports"),
+        Ask("show interfaces gigabitEthernet name", "ports", absent_ok=True),
+        Ask("show interfaces gigabitEthernet interface", "ports", absent_ok=True),
+    ),
+    "lacp": (
+        Ask("show lacp interface", "lacp", absent_ok=True),
+        # Captured, but fabric-weft has no VLACP parser and no capture of this
+        # command exists anywhere in its fixtures yet. Sending it costs nothing
+        # and puts the raw output in the run directory, which is exactly what a
+        # parser needs - and the estate's rule is that only a real capture
+        # proves a parser, so this is how the gap gets closed rather than
+        # guessed. `UNPARSED` below makes the report say so instead of
+        # silently passing.
+        Ask("show vlacp interface", "lacp", absent_ok=True),
+    ),
+    "mlt": (
+        Ask("show mlt", "mlt"),
+        Ask("show virtual-ist", "mlt", absent_ok=True),
+        Ask("show smlt mlt", "mlt", absent_ok=True),
+    ),
+    "lldp": (
+        Ask("show lldp neighbor", "lldp", absent_ok=True),
+        # The summary carries the two fields a verifier actually asserts, so it
+        # is worth having when the detailed command is refused or truncated.
+        Ask("show lldp neighbor summary", "lldp", absent_ok=True),
+    ),
+    "isis": (
+        Ask("show isis adjacencies", "isis"),
+        Ask("show isis interface", "isis", absent_ok=True),
+    ),
+    "isid": (
+        Ask("show i-sid", "isid", absent_ok=True),
+        Ask("show interfaces gigabitEthernet i-sid", "isid", absent_ok=True),
+        Ask("show vlan i-sid", "isid", absent_ok=True),
+        Ask("show vlan basic", "isid", absent_ok=True),
+    ),
+    "l3": (
+        Ask("show ip interface", "l3", absent_ok=True),
+        Ask("show ip arp", "l3", absent_ok=True),
+        Ask("show ip vrf", "l3", absent_ok=True),
+    ),
+    "fabric": (
+        Ask("show isis spbm", "fabric", absent_ok=True),
+        Ask("show isis spbm i-sid all", "fabric", absent_ok=True),
+        Ask("show isis spbm nick-name", "fabric", absent_ok=True),
+    ),
+}
+
+#: Groups a run asks for when it is not told. Everything but the two expensive
+#: ones: the unicast FIB and the I-SID MAC table are big enough on a production
+#: node to change how long a sweep takes, and neither is needed to answer "is
+#: this healthy".
+DEFAULT_GROUPS: tuple[str, ...] = (
+    "system",
+    "ports",
+    "lacp",
+    "mlt",
+    "lldp",
+    "isis",
+    "isid",
+    "l3",
+    "fabric",
+)
+
+#: Asked only when something needs them. `show i-sid mac-address-entry` is 3278
+#: rows and 1.6 MB on one real production leaf.
+HEAVY: dict[str, tuple[Ask, ...]] = {
+    "macs": (Ask("show i-sid mac-address-entry", "isid", absent_ok=True),),
+    "fib": (Ask("show isis spbm unicast-fib", "fabric", absent_ok=True),),
+    "routes": (Ask("show ip route", "l3", absent_ok=True),),
+}
+
+#: Platforms this tool can check. ERS/BOSS is read by fabric-weft through
+#: differently named parsers that are deliberately not in the command map, so
+#: an ERS node needs its own command table and its own checks - not a silent
+#: half-run under the Fabric Engine ones.
+SUPPORTED: frozenset[Platform] = frozenset({Platform.VOSS})
+
+
+#: Commands this tool sends and keeps, but cannot yet turn into findings,
+#: because no parser exists for them. They are reported as skips naming the
+#: raw file, never as passes. Remove an entry the moment a parser lands.
+UNPARSED: dict[str, str] = {
+    "show vlacp interface": (
+        "captured but not parsed: fabric-weft has no VLACP parser yet, and no "
+        "capture of this command exists in its fixtures. The raw output is in "
+        "this run's raw/ directory - that capture is what a parser needs."
+    ),
+}
+
+
+class UnknownGroup(Exception):
+    pass
+
+
+def asks_for(groups: list[str], extras: list[str] | None = None) -> list[Ask]:
+    """The commands for `groups`, de-duplicated, in group order."""
+    unknown = [g for g in groups if g not in GROUPS]
+    if unknown:
+        raise UnknownGroup(
+            f"unknown check group(s) {', '.join(unknown)}; known: {', '.join(GROUPS)}"
+        )
+    unknown_extras = [e for e in (extras or []) if e not in HEAVY]
+    if unknown_extras:
+        raise UnknownGroup(
+            f"unknown extra(s) {', '.join(unknown_extras)}; known: {', '.join(HEAVY)}"
+        )
+    out: list[Ask] = []
+    seen: set[str] = set()
+    for name in list(GROUPS) + list(HEAVY):
+        bucket = GROUPS.get(name) or HEAVY.get(name, ())
+        if name not in groups and name not in (extras or []):
+            continue
+        for ask in bucket:
+            if ask.command not in seen:
+                seen.add(ask.command)
+                out.append(ask)
+    return out

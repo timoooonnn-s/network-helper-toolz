@@ -1,0 +1,14 @@
+# An inventory for the GNS3 lab captures that ship with fabric-engine-parser,
+# so the whole flow can be driven offline with no device anywhere.
+#
+#   nh health -i examples/lab-inventory.yaml --offline ../fabric-engine-parser/tests/fixtures
+#
+# `hostname` is unused in offline mode - a capture is addressed by name - but it
+# is required, because an inventory without an address is not usable for a real
+# run and should not validate here either.
+devices:
+  fe-9.4-gns3-lab6-fe-01: {hostname: 10.255.0.1, platform: voss, site: lab, role: access}
+  fe-9.4-gns3-lab6-fe-02: {hostname: 10.255.0.2, platform: voss, site: lab, role: access}
+  fe-9.4-gns3-lab6-fe-03: {hostname: 10.255.0.3, platform: voss, site: lab, role: access}
+  fe-9.4-gns3-lab6-fe-04: {hostname: 10.255.0.4, platform: voss, site: lab, role: access}
+  prod-vsp7254-voss8.10:  {hostname: 10.9.9.1,   platform: voss, site: prod, role: leaf}

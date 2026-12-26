@@ -1,0 +1,2 @@
+[console_scripts]
+nh = nethelp.cli:main

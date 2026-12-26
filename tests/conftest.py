@@ -1,0 +1,65 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from fabric_weft.session import Platform
+
+from nethelp.core.collect import Ask, collect_one
+from nethelp.core.facts import Facts, facts_for
+from nethelp.core.inventory import Node
+from nethelp.core.runners import RunnerFactory
+from nethelp.tools.statecheck.commands import DEFAULT_GROUPS, asks_for
+
+CAPTURES = Path(__file__).parent / "captures"
+
+#: The four-node GNS3 fabric. Everything a check needs is in these captures.
+LAB = [f"fe-9.4-gns3-lab6-fe-0{i}" for i in (1, 2, 3, 4)]
+#: A real 8.10 box with only six commands captured - the release-spread case.
+SPARSE = "prod-vsp7254-voss8.10"
+
+
+@pytest.fixture(scope="session")
+def captures() -> Path:
+    assert CAPTURES.is_dir(), "tests/captures is missing"
+    return CAPTURES
+
+
+@pytest.fixture(scope="session")
+def factory(captures: Path) -> RunnerFactory:
+    return RunnerFactory("offline", capture_root=captures)
+
+
+def node(name: str) -> Node:
+    return Node(name, "198.51.100.1", Platform.VOSS, site="lab")
+
+
+def read(name: str, factory: RunnerFactory, groups: list[str] | None = None) -> Facts:
+    asks = asks_for(groups or list(DEFAULT_GROUPS))
+    return facts_for(collect_one(node(name), asks, factory))
+
+
+@pytest.fixture(scope="session")
+def fe01(factory: RunnerFactory) -> Facts:
+    return read(LAB[0], factory)
+
+
+@pytest.fixture(scope="session")
+def sparse(factory: RunnerFactory) -> Facts:
+    return read(SPARSE, factory)
+
+
+@pytest.fixture
+def inventory(tmp_path: Path) -> Path:
+    p = tmp_path / "inventory.yaml"
+    body = ["devices:"]
+    for name in LAB:
+        body.append(f"  {name}: {{hostname: 10.0.0.1, platform: voss, site: lab, role: access}}")
+    body.append(f"  {SPARSE}: {{hostname: 10.0.0.9, platform: voss, site: prod, role: leaf}}")
+    p.write_text("\n".join(body) + "\n", encoding="utf-8")
+    return p
+
+
+@pytest.fixture
+def single_ask() -> list[Ask]:
+    return [Ask("show mlt", "mlt")]
