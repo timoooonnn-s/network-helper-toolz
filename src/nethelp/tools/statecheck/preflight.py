@@ -45,6 +45,22 @@ NAME_AT_MOST = 12
 PLATFORM_ISID = 15999999
 
 
+#: How much free flash this check asks for, in MiB.
+#:
+#: TODO(verify) - this is a floor chosen to be obviously-enough, NOT a vendor
+#: figure and not measured against a real image. A Fabric Engine image is a few
+#: hundred MB and an upgrade holds the running release and the new one at the
+#: same time, so 800 MiB is meant to clear that with room for config, logs and
+#: the archive. Confirm it against the actual size of the release being deployed
+#: and against the smallest filesystem in the estate, then either pin it here
+#: with the evidence or drop it in favour of a per-release figure.
+#:
+#: It is deliberately one named constant and a flag rather than a number buried
+#: in the check: the finding always prints the real free figure next to it, so
+#: a wrong threshold is visible rather than silently deciding an upgrade.
+MIN_FREE_MIB = 800.0
+
+
 def _mk(
     device: str,
     group: str,
@@ -53,6 +69,8 @@ def _mk(
     status: Status,
     detail: str,
     command: str = "",
+    expected: str | None = None,
+    actual: str | None = None,
 ) -> Finding:
     return Finding(
         device=device,
@@ -62,6 +80,8 @@ def _mk(
         status=status,
         detail=detail,
         command=command,
+        expected=expected,
+        actual=actual,
     )
 
 
@@ -79,7 +99,12 @@ def _why(facts: Facts, command: str) -> str:
     )
 
 
-def preflight_device(facts: Facts, *, target_release: str | None = None) -> list[Finding]:
+def preflight_device(
+    facts: Facts,
+    *,
+    target_release: str | None = None,
+    min_free_mib: float = MIN_FREE_MIB,
+) -> list[Finding]:
     """Everything one switch can answer about its own redundancy."""
     device = facts.device
     out: list[Finding] = []
@@ -135,17 +160,67 @@ def preflight_device(facts: Facts, *, target_release: str | None = None) -> list
                 )
             )
 
-    # Free space on flash is the other half of this and nothing parses it yet,
-    # so it is named as not checked rather than quietly left out.
-    out.append(
-        _skip(
-            device,
-            "software",
-            device,
-            "free_space",
-            "free space on flash is not checked: no parser for `dir` yet, so check it by hand",
+    # --- free space on flash ------------------------------------------------
+    flash = facts.flash
+    if flash is None:
+        out.append(
+            _skip(
+                device,
+                "software",
+                device,
+                "free_space",
+                f"free space on flash: {_why(facts, 'dir')}",
+            )
         )
-    )
+    else:
+        free_mib = flash.free_mib
+        ratio = flash.free_ratio
+        share = f", {ratio:.0%} of the filesystem" if ratio is not None else ""
+        headroom = f"{free_mib:,.0f} MiB free{share}"
+        if free_mib >= min_free_mib:
+            out.append(
+                _mk(
+                    device,
+                    "software",
+                    device,
+                    "free_space",
+                    Status.PASS,
+                    f"{headroom} - room for an image",
+                    "dir",
+                    expected=f">= {min_free_mib:,.0f} MiB",
+                    actual=f"{free_mib:,.0f} MiB",
+                )
+            )
+        else:
+            out.append(
+                _mk(
+                    device,
+                    "software",
+                    device,
+                    "free_space",
+                    Status.FAIL,
+                    f"only {headroom}, under the {min_free_mib:,.0f} MiB this check asks for - "
+                    f"free space up before copying an image, or a half-written image is "
+                    f"what you find at 22:40",
+                    "dir",
+                    expected=f">= {min_free_mib:,.0f} MiB",
+                    actual=f"{free_mib:,.0f} MiB",
+                )
+            )
+        if not flash.accounts_for_itself:
+            out.append(
+                _mk(
+                    device,
+                    "software",
+                    device,
+                    "flash_arithmetic",
+                    Status.WARN,
+                    f"flash reports {flash.used_bytes:,} used + {flash.free_bytes:,} free, which "
+                    f"is not the {flash.total_bytes:,} total it also reports - reserved blocks "
+                    f"explain a small gap, a large one means the figures are worth distrusting",
+                    "dir",
+                )
+            )
 
     # --- the vIST pair ------------------------------------------------------
     smlts = facts.smlt_mlts

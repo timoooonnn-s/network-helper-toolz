@@ -395,7 +395,7 @@ def test_preflight_checks_the_target_release_is_on_the_box(base, capsys):
 
 def test_preflight_names_free_space_as_unchecked(base, capsys):
     nh("preflight", *base, "--site", "lab", "--no-log")
-    assert "free space on flash is not checked" in capsys.readouterr().out
+    assert "free space on flash: not checked" in capsys.readouterr().out
 
 
 def test_preflight_flags_an_smlt_with_no_vist(base, capsys):

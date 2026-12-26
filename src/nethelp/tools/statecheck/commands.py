@@ -24,6 +24,10 @@ GROUPS: dict[str, tuple[Ask, ...]] = {
     "system": (
         Ask("show sys-info", "system"),
         Ask("show software", "system", absent_ok=True),
+        # Free space on flash, for the preflight free_space check. absent_ok
+        # because a release that does not have `dir` should read as "not
+        # checked", not as a failed read.
+        Ask("dir", "system", absent_ok=True),
     ),
     "ports": (
         Ask("show interfaces gigabitEthernet state", "ports"),

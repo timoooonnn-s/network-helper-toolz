@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from nethelp.core.model import Status
 from nethelp.tools.statecheck.preflight import (
+    MIN_FREE_MIB,
     PLATFORM_ISID,
     preflight_device,
     preflight_fabric,
@@ -53,12 +54,50 @@ def test_no_target_release_means_no_image_check(fe01):
     assert by_check(preflight_device(fe01), "software", "image") == []
 
 
-def test_free_space_is_named_as_not_checked_rather_than_left_out(fe01):
-    # Half of "can this reboot" is whether the image fits, and nothing parses
-    # `dir`. Leaving it out silently would make the pass look complete.
+def test_free_space_is_named_as_not_checked_where_dir_was_not_read(fe01):
+    """Half of "can this reboot" is whether the image fits.
+
+    The lab6 captures predate the `dir` capture, so this is the real
+    command-not-read path: named as not checked rather than silently left out,
+    which would make the pass look complete.
+    """
     (finding,) = by_check(preflight_device(fe01), "software", "free_space")
     assert finding.status is Status.SKIP
-    assert "by hand" in finding.detail
+    assert finding.detail.startswith("free space on flash: not checked")
+
+
+def test_free_space_passes_with_room_and_reports_the_real_figure(factory):
+    """A switch with 5.8 GiB free on a 6.0 GiB filesystem."""
+    facts = read("fe-9.4-dojo-dvr4-fe-01", factory)
+    (finding,) = by_check(preflight_device(facts), "software", "free_space")
+    assert finding.status is Status.PASS
+    assert "5,780 MiB free" in finding.detail
+    assert finding.command == "dir"
+    # The figure is on the finding, so a wrong threshold is visible rather than
+    # silently deciding an upgrade.
+    assert finding.actual == "5,780 MiB"
+    assert finding.expected == ">= 800 MiB"
+
+
+def test_free_space_fails_below_the_threshold_it_was_given(factory):
+    facts = read("fe-9.4-dojo-dvr4-fe-01", factory)
+    (finding,) = by_check(preflight_device(facts, min_free_mib=99_999), "software", "free_space")
+    assert finding.status is Status.FAIL
+    assert "5,780 MiB free" in finding.detail, "the real figure is reported either way"
+    assert "99,999 MiB" in finding.detail
+
+
+def test_a_threshold_nobody_set_does_not_decide_an_upgrade_on_its_own(factory):
+    """The default is a chosen floor, not a vendor figure - so it is one constant.
+
+    If MIN_FREE_MIB is ever edited, this says what it is being compared against:
+    a real 6 GiB lab filesystem passes it with room to spare, which is the point.
+    A default that failed a healthy switch would train people to ignore the check.
+    """
+    facts = read("fe-9.4-dojo-dvr4-fe-01", factory)
+    (finding,) = by_check(preflight_device(facts), "software", "free_space")
+    assert finding.status is Status.PASS
+    assert MIN_FREE_MIB == 800.0
 
 
 # --- the vIST pair --------------------------------------------------------

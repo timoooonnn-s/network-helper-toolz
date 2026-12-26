@@ -200,24 +200,26 @@ A health check asks "is anything broken". Preflight asks a narrower and harder
 question: if this switch goes away for four minutes, what goes away with it.
 
 ```text
-$ nh preflight -i examples/docs-inventory.yaml --offline examples/offline --group wave-1 --no-log
+$ nh preflight -i examples/docs-inventory.yaml --offline examples/offline --group wave-1 -o runs
 
 nh preflight · safe to reboot
-2026-12-26T18:36:24+00:00 · 2 switch(es) · 12 check(s) · 4 pass · 4 fail · 2 warn · 2 skip
+2026-12-26T18:57:57+00:00 · 2 switch(es) · 12 check(s) · 4 pass · 4 fail · 2 warn · 2 skip
 
 FAIL  dc1-core-1  (2 failed, 1 warned, 2 passed of 6)
     FAIL  vist      dc1-core-1 peer          1 MLT(s) are configured as SMLT (20) but this switch has no vIST: there is no peer to carry them while it reboots
     FAIL  vist      dc1-core-1 smlt_active   MLT 20 are configured as SMLT but are running as 'norm' - they have no peer leg right now, so rebooting takes the whole service and not half of it
     WARN  ports     dc1-core-1 single_homed  1 service port(s) are not in an MLT, so they have no second path and go down with the switch: 1/4
-    SKIP  software  dc1-core-1 free_space    free space on flash is not checked: no parser for `dir` yet, so check it by hand
+    SKIP  software  dc1-core-1 free_space    free space on flash: not checked: dir no capture of it in this capture set
 
 FAIL  dc1-core-2  (2 failed, 1 warned, 2 passed of 6)
     FAIL  vist      dc1-core-2 peer          1 MLT(s) are configured as SMLT (20) but this switch has no vIST: there is no peer to carry them while it reboots
     FAIL  vist      dc1-core-2 smlt_active   MLT 20 are configured as SMLT but are running as 'norm' - they have no peer leg right now, so rebooting takes the whole service and not half of it
     WARN  ports     dc1-core-2 single_homed  1 service port(s) are not in an MLT, so they have no second path and go down with the switch: 1/4
-    SKIP  software  dc1-core-2 free_space    free space on flash is not checked: no parser for `dir` yet, so check it by hand
+    SKIP  software  dc1-core-2 free_space    free space on flash: not checked: dir no capture of it in this capture set
 
 RESULT: FAIL - 4 of 12 check(s) failed on 2 of 2 switch(es)
+
+run directory: runs/2026-12-26T1857Z-preflight
 ```
 
 Both switches **fail**, and the reason is worth reading closely:
@@ -236,9 +238,13 @@ in no MLT at all have no second path by design, and go down with the switch.
 That is often fine and intended - it is a warning, not a failure, and the ports
 are named so you can decide.
 
-`free_space` is a `SKIP`: there is no `dir` parser yet, so it says it did not
-check rather than implying flash has room. That is an honest gap, and
-`docs/captures-wanted.md` tracks it.
+`free_space` now reads `dir` and reports the real figure, e.g.
+`5,780 MiB free, 97% of the filesystem - room for an image`. The threshold it
+compares against (`--min-free-mb`, 800 by default) is **a floor chosen to clear
+an image with room to spare, not a vendor figure** - so the finding always prints
+the actual free space beside it, and a wrong threshold is visible rather than
+silently deciding an upgrade. On a switch whose capture set has no `dir`, it is
+still a `SKIP`: "not checked" rather than an implied "there is room".
 
 ---
 

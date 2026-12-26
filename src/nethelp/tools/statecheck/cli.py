@@ -30,7 +30,11 @@ from nethelp.tools.statecheck.commands import (
 )
 from nethelp.tools.statecheck.expectation import Expectation, ExpectationError
 from nethelp.tools.statecheck.health import health_device, health_fabric
-from nethelp.tools.statecheck.preflight import preflight_device, preflight_fabric
+from nethelp.tools.statecheck.preflight import (
+    MIN_FREE_MIB,
+    preflight_device,
+    preflight_fabric,
+)
 from nethelp.tools.statecheck.seed import PORT_POLICIES, seed_expectation
 from nethelp.tools.statecheck.snapshot import Snapshot, build_snapshot
 from nethelp.tools.statecheck.verify import unparsed_findings, verify_device
@@ -72,6 +76,18 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         dest="target_release",
         metavar="RELEASE",
         help="the release you intend to boot, e.g. 9.4.2.0 - checked to be on the switch",
+    )
+    preflight.add_argument(
+        "--min-free-mb",
+        dest="min_free_mib",
+        type=float,
+        default=MIN_FREE_MIB,
+        metavar="MiB",
+        help=(
+            f"free flash to insist on (default {MIN_FREE_MIB:,.0f}). The default is a floor "
+            "chosen to clear an image with room to spare, not a vendor figure - the finding "
+            "always prints the real free space beside it"
+        ),
     )
     preflight.set_defaults(handler=run_preflight)
 
@@ -277,7 +293,9 @@ def run_preflight(args: argparse.Namespace) -> int:
         )
         if capture.reachable:
             device.findings = preflight_device(
-                facts[capture.name], target_release=args.target_release
+                facts[capture.name],
+                target_release=args.target_release,
+                min_free_mib=args.min_free_mib,
             )
             device.warnings += facts[capture.name].parse_warnings
         result.devices.append(device)

@@ -113,6 +113,11 @@ class Facts:
         return self.one("show software")
 
     @property
+    def flash(self) -> Any | None:
+        """`dir` -> one FlashUsage, or None where the command was not read."""
+        return self.one("dir")
+
+    @property
     def port_states(self) -> tuple[Any, ...]:
         return self.records("show interfaces gigabitEthernet state")
 
