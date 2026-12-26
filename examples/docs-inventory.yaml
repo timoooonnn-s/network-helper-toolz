@@ -1,0 +1,69 @@
+# The inventory every example in docs/commands.md is run against.
+#
+# It points at `examples/offline/`, which is symlinks to the real captures in
+# `tests/captures/` under friendlier names - so every example in the docs is
+# real output you can reproduce from a clone, with no switches and no network:
+#
+#     nh health -i examples/docs-inventory.yaml --offline examples/offline --site dc1
+#
+# dc1-core-1..4 are a four-node GNS3 fabric (FE 9.4.0.0).
+# dc1-edge-9 is a real VSP7254 on VOSS 8.10 with only six commands captured,
+# which is why it shows up as a switch with gaps rather than a healthy one.
+devices:
+  - name: dc1-core-1
+    host: 192.0.2.11
+    platform: voss
+    site: dc1
+    role: core
+    release: "9.4.0.0"
+    groups: [fabric, wave-1]
+    data: {upgrade_group: wave-1, rack: A1}
+  - name: dc1-core-2
+    host: 192.0.2.12
+    platform: voss
+    site: dc1
+    role: core
+    release: "9.4.0.0"
+    groups: [fabric, wave-1]
+    data: {upgrade_group: wave-1, rack: A2}
+  - name: dc1-core-3
+    host: 192.0.2.13
+    platform: voss
+    site: dc1
+    role: edge
+    release: "9.4.0.0"
+    groups: [fabric, wave-2]
+    data: {upgrade_group: wave-2, rack: B1}
+  - name: dc1-core-4
+    host: 192.0.2.14
+    platform: voss
+    site: dc1
+    role: edge
+    release: "9.4.0.0"
+    groups: [fabric, wave-2]
+    data: {upgrade_group: wave-2, rack: B2}
+  - name: dc1-edge-9
+    host: 192.0.2.19
+    platform: voss
+    site: dc1
+    role: edge
+    release: "8.10.0.0"
+    groups: [wave-3]
+    data: {upgrade_group: wave-3, rack: C1}
+  # A second site: the two real DvR Controllers, for the `nh where` DvR examples.
+  - name: dc2-ctrl-1
+    host: 192.0.2.21
+    platform: voss
+    site: dc2
+    role: controller
+    release: "9.4.0.0"
+    groups: [dvr]
+    data: {upgrade_group: wave-1, rack: D1}
+  - name: dc2-ctrl-2
+    host: 192.0.2.22
+    platform: voss
+    site: dc2
+    role: controller
+    release: "9.4.0.0"
+    groups: [dvr]
+    data: {upgrade_group: wave-1, rack: D2}

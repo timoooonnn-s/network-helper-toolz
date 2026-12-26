@@ -8,7 +8,9 @@ from pathlib import Path
 
 import pytest
 
-from nethelp.cli import main
+from nethelp.cli import build_parser, main
+from nethelp.core import report
+from nethelp.core.model import DeviceResult, Finding, RunResult, Status
 
 from .conftest import CAPTURES, LAB
 
@@ -479,3 +481,48 @@ def test_diff_says_which_labels_exist_when_the_one_given_does_not(base, tmp_path
     err = capsys.readouterr().err
     assert "pre" in err
     assert "2026" not in err, "the timestamp is not part of the label"
+
+
+@pytest.mark.parametrize("tool", ["health", "preflight", "verify"])
+def test_every_reading_command_accepts_the_flag_its_own_report_advises(tool: str) -> None:
+    """`--allow-skips` has to exist wherever that advice is printed.
+
+    All three print "Fix the gaps, or accept them deliberately with
+    --allow-skips" when a check could not run. It was registered on `verify`
+    alone, so on the other two the tool's own suggestion came back as
+    `unrecognized arguments: --allow-skips`.
+    """
+    argv = [tool, "--allow-skips", "--list", "-i", str(CAPTURES.parent / "does-not-matter.yaml")]
+    if tool == "verify":
+        argv += ["--expect", "x.yaml"]
+    # argparse exits 2 on an unrecognised flag before anything runs, which is
+    # exactly the bug. Anything else means the flag was accepted.
+    parsed = build_parser().parse_args(argv)
+    assert parsed.allow_skips is True, f"nh {tool} advises a flag it does not accept"
+
+
+def test_a_skip_accepted_on_purpose_does_not_read_as_an_unqualified_pass() -> None:
+    """Accepting a gap must still say the gap was there.
+
+    `--allow-skips` is an informed decision, not an eraser: the report names
+    every check that did not run and the verdict line says how many were
+    accepted, so a pasted result cannot read as "everything was checked".
+    """
+    result = RunResult(tool="nh health", label="t", started_at="2026-01-01T00:00:00+00:00")
+    device = DeviceResult("sw1", True, None, [])
+    device.findings = [
+        Finding("sw1", "isis", "adjacencies", "all_up", Status.SKIP, "not checked: no capture"),
+        Finding("sw1", "ports", "1/1", "oper", Status.PASS, "up"),
+    ]
+    result.devices.append(device)
+
+    result.allow_skips = False
+    assert result.verdict == "INCOMPLETE"
+    assert result.exit_code == 2
+
+    result.allow_skips = True
+    assert result.verdict == "PASS"
+    assert result.exit_code == 0
+    text = report.terminal(result)
+    assert "--allow-skips" in text, "an accepted gap must still be named as accepted"
+    assert "not checked" in text

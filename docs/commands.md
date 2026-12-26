@@ -1,0 +1,635 @@
+# `nh` command reference
+
+Nine commands, all read-only. This page documents each one: what question it
+answers, why it exists, what its output looks like, and where it will mislead
+you if you are not careful.
+
+**Every example on this page is real output.** None of it is typed by hand. It
+is produced by replaying the captures in `tests/captures/` through the real
+code, and you can reproduce any of it from a clone with no switches and no
+network:
+
+```bash
+nh health -i examples/docs-inventory.yaml --offline examples/offline --site dc1
+```
+
+`examples/offline/` is symlinks to those captures under readable names.
+`dc1-core-1..4` are a four-node GNS3 fabric on FE 9.4.0.0, `dc1-edge-9` is a
+real VSP7254 on VOSS 8.10 with only six commands captured - which is why it
+keeps showing up as the switch with gaps - and `dc2-ctrl-1..2` are two real DvR
+Controllers.
+
+---
+
+## Contents
+
+- [The shape of every command](#the-shape-of-every-command) - selection, verdicts, run directories
+- **Before a change** - [`nh health`](#nh-health), [`nh preflight`](#nh-preflight)
+- **Around a change** - [`nh snap`](#nh-snap), [`nh expect`](#nh-expect), [`nh verify`](#nh-verify), [`nh diff`](#nh-diff)
+- **Day to day** - [`nh where`](#nh-where), [`nh run`](#nh-run), [`nh dns`](#nh-dns)
+- [Workflows end to end](#workflows-end-to-end)
+
+---
+
+## The shape of every command
+
+### Choosing switches
+
+Every command that talks to switches takes the same selection flags, so what
+you learn once works everywhere.
+
+| Flag | Selects |
+|---|---|
+| `-d GLOB` | by name: `-d 'dc1-*'`, repeatable. `-d @hosts.txt` reads a list from a file |
+| `--site`, `--role`, `--group`, `--platform` | by inventory column, repeatable |
+| `--where KEY=VALUE` | **any** inventory column or `data:` key, globs allowed |
+| `--exclude GLOB` | drops by name, applied last, always wins |
+| `--list` | print the selection and stop, touching nothing |
+
+`--where` is the one worth knowing. Add a column to your inventory and it is
+filterable the same day, with no new flag and no code change:
+
+```text
+$ nh health -i examples/docs-inventory.yaml --offline examples/offline --where upgrade_group=wave-2 --list
+
+DEVICE      HOST        PLATFORM  SITE  ROLE  RELEASE  GROUPS
+----------  ----------  --------  ----  ----  -------  --------------
+dc1-core-3  192.0.2.13  voss      dc1   edge  9.4.0.0  fabric, wave-2
+dc1-core-4  192.0.2.14  voss      dc1   edge  9.4.0.0  fabric, wave-2
+
+
+2 switch(es) selected
+```
+
+`--list` before a real run is the cheap habit: it is the only way to be sure
+`--where 'rack=B*'` means what you think before you point a tool at it.
+
+> **Start with `--list` whenever the selection is new.** Every other flag on
+> this page is read-only, but reading the wrong forty switches during a change
+> window still wastes the window.
+
+### Verdicts and exit codes
+
+Three verdicts, not two, and the third is the important one.
+
+| Verdict | Exit | Means |
+|---|---|---|
+| `PASS` | 0 | every check ran and every check was satisfied |
+| `FAIL` | 1 | something was checked and contradicted |
+| `INCOMPLETE` | 2 | something could not be checked, so it proved nothing |
+
+A check that could not run is never counted as a pass. A switch that could not
+be reached, a command with no parser, a release that does not have the feature -
+all of those come out as `INCOMPLETE`, because "we did not look" and "we looked
+and it was fine" are different answers and only one of them is safe to paste
+into a ticket.
+
+### Run directories
+
+Unless you pass `--no-log`, every run writes a directory under `runs/`:
+
+```
+runs/2026-12-26T1836Z-snap-pre/
+├── run.log          what was asked, of what, and what came back
+├── report.txt       the same summary you saw on the terminal
+├── snapshot.json    the facts (snap only)
+└── raw/             each switch's verbatim output, one file per command
+```
+
+That directory is the evidence. `raw/` is what you attach when somebody asks
+what the switch actually said, and it is why `nh` is worth running even on a
+change you are confident about.
+
+`show running-config` is deliberately **never** written to `raw/`: it carries
+SNMP community strings and RADIUS keys.
+
+### Reading without switches
+
+| Flag | Does |
+|---|---|
+| `--offline DIR` | replay a saved capture directory - no network at all |
+| `--dry-run` | print the commands that would be sent, connect to nothing |
+
+`--dry-run` is how you answer "what is this going to do to my switches" before
+a change window, and the answer is always "send these show commands".
+
+---
+
+## `nh health`
+
+**What is already broken on these switches, right now, with no expectation file
+and no prior snapshot.**
+
+This is the one to run first, and the one to run when somebody says "something
+is wrong with the fabric". It needs nothing but an inventory: no baseline, no
+ticket, no expectation. It reads the switches and reports what is already not
+right.
+
+It exists because the most expensive change is the one made on top of an
+existing fault. A port that was already down before you touched anything will
+look exactly like something you broke, an hour into troubleshooting.
+
+```text
+$ nh health -i examples/docs-inventory.yaml --offline examples/offline --site dc1 --no-log
+
+nh health · pre-change health
+2026-12-26T18:36:24+00:00 · 5 switch(es) · 13 check(s) · 5 pass · 7 warn · 1 skip
+
+WARN  dc1-core-1  (0 failed, 3 warned, 1 passed of 4)
+    WARN  isid   numbering convention  4 I-SID(s) do not follow the 7-digit prefix+VLAN scheme: 20040, 20060, 30100, 40000. Reported, not corrected.
+    WARN  ports  1/8 oper              1/8 is admin-up and down, and it is bound to a service or an MLT
+    WARN  ports  1/9 oper              1/9 is admin-up and down, and it is bound to a service or an MLT
+
+WARN  dc1-core-2  (0 failed, 1 warned, 1 passed of 2)
+    WARN  isid  numbering convention  4 I-SID(s) do not follow the 7-digit prefix+VLAN scheme: 20040, 20060, 30100, 40000. Reported, not corrected.
+
+WARN  dc1-core-3  (0 failed, 2 warned, 1 passed of 3)
+    WARN  isid  numbering convention  3 I-SID(s) do not follow the 7-digit prefix+VLAN scheme: 20010, 20020, 20030. Reported, not corrected.
+    WARN  mlt   MLT 20 members        MLT 20 (uplink-fe01-fe02) has no members - configured but carrying nothing
+
+WARN  dc1-core-4  (0 failed, 1 warned, 1 passed of 2)
+    WARN  isid  numbering convention  3 I-SID(s) do not follow the 7-digit prefix+VLAN scheme: 20010, 20020, 20030. Reported, not corrected.
+
+SKIPPED - these checks could not run, so they proved nothing
+    dc1-edge-9  isis  adjacencies all_up  not checked: show isis adjacencies no capture of it in this capture set
+
+RESULT: INCOMPLETE - nothing contradicted the expectation, but 1 check(s) could not run, so they prove nothing
+        Fix the gaps, or accept them deliberately with --allow-skips.
+```
+
+Read that from the bottom. The verdict is `INCOMPLETE`, not `WARN` or `PASS`,
+because one check **could not run** - `dc1-edge-9` has no `show isis
+adjacencies` in its capture set. Nothing contradicted the expectation, but the
+IS-IS state of that switch is unknown, and the exit code says so.
+
+The `isid numbering convention` warnings are the tool reporting a local
+convention it cannot be sure about. It never "corrects" an I-SID to match its
+VLAN - genuine exceptions exist, and silently normalising one would be worse
+than mentioning it.
+
+| Flag | Does |
+|---|---|
+| `--groups LIST` | only some check groups, comma-separated. Default is all nine: `system, ports, lacp, mlt, lldp, isis, isid, l3, fabric` |
+| `--with EXTRAS` | extra, expensive reads: `macs`, `fib`, `routes`. The MAC table alone is 1.6 MB on a busy leaf, so they are opt-in |
+| `--allow-skips` | accept the gaps deliberately |
+
+`--allow-skips` is the answer to that `INCOMPLETE`, and it does not erase
+anything - the gap is still named, and the verdict line still says how many were
+accepted, so a pasted result cannot be read as "everything was checked":
+
+```text
+$ nh health -i examples/docs-inventory.yaml --offline examples/offline --site dc1 --no-log --allow-skips
+
+...
+SKIPPED - these checks could not run, so they proved nothing
+    dc1-edge-9  isis  adjacencies all_up  not checked: show isis adjacencies no capture of it in this capture set
+
+RESULT: PASS - 13 check(s) on 5 switch(es), 1 not checked and accepted (--allow-skips)
+```
+
+It is on `nh health`, `nh preflight` and `nh verify`, because all three can skip
+a check and all three print that advice.
+
+---
+
+## `nh preflight`
+
+**Is it safe to reboot these switches right now.**
+
+A health check asks "is anything broken". Preflight asks a narrower and harder
+question: if this switch goes away for four minutes, what goes away with it.
+
+```text
+$ nh preflight -i examples/docs-inventory.yaml --offline examples/offline --group wave-1 --no-log
+
+nh preflight · safe to reboot
+2026-12-26T18:36:24+00:00 · 2 switch(es) · 12 check(s) · 4 pass · 4 fail · 2 warn · 2 skip
+
+FAIL  dc1-core-1  (2 failed, 1 warned, 2 passed of 6)
+    FAIL  vist      dc1-core-1 peer          1 MLT(s) are configured as SMLT (20) but this switch has no vIST: there is no peer to carry them while it reboots
+    FAIL  vist      dc1-core-1 smlt_active   MLT 20 are configured as SMLT but are running as 'norm' - they have no peer leg right now, so rebooting takes the whole service and not half of it
+    WARN  ports     dc1-core-1 single_homed  1 service port(s) are not in an MLT, so they have no second path and go down with the switch: 1/4
+    SKIP  software  dc1-core-1 free_space    free space on flash is not checked: no parser for `dir` yet, so check it by hand
+
+FAIL  dc1-core-2  (2 failed, 1 warned, 2 passed of 6)
+    FAIL  vist      dc1-core-2 peer          1 MLT(s) are configured as SMLT (20) but this switch has no vIST: there is no peer to carry them while it reboots
+    FAIL  vist      dc1-core-2 smlt_active   MLT 20 are configured as SMLT but are running as 'norm' - they have no peer leg right now, so rebooting takes the whole service and not half of it
+    WARN  ports     dc1-core-2 single_homed  1 service port(s) are not in an MLT, so they have no second path and go down with the switch: 1/4
+    SKIP  software  dc1-core-2 free_space    free space on flash is not checked: no parser for `dir` yet, so check it by hand
+
+RESULT: FAIL - 4 of 12 check(s) failed on 2 of 2 switch(es)
+```
+
+Both switches **fail**, and the reason is worth reading closely:
+
+> `MLT 20 are configured as SMLT but are running as 'norm' - they have no peer
+> leg right now, so rebooting takes the whole service and not half of it`
+
+That is the check earning its place. `MLT 20` is configured as SMLT, so the
+diagram says it is dual-homed and the reboot is safe. It is running as `norm`,
+so it is not. Everything downstream of it drops. A human reading `show mlt`
+sees `smlt` in the ADMIN column and moves on; the difference between the ADMIN
+and CURRENT columns is exactly the thing that is easy to miss at 23:00.
+
+The `single_homed` warning is the companion: ports carrying a service that are
+in no MLT at all have no second path by design, and go down with the switch.
+That is often fine and intended - it is a warning, not a failure, and the ports
+are named so you can decide.
+
+`free_space` is a `SKIP`: there is no `dir` parser yet, so it says it did not
+check rather than implying flash has room. That is an honest gap, and
+`docs/captures-wanted.md` tracks it.
+
+---
+
+## `nh snap`
+
+**Read the switches and write down what they said, before you change anything.**
+
+```text
+$ nh snap -i examples/docs-inventory.yaml --offline examples/offline -d dc1-core-1 --label pre -o runs
+
+nh snap · pre · 2026-12-26T18:36:25+00:00 (offline)
+
+  ok        dc1-core-1: 23/24 command(s), 20 fact group(s)
+snapshot: runs/2026-12-26T1836Z-snap-pre/snapshot.json
+run directory: runs/2026-12-26T1836Z-snap-pre
+
+after the change, either:
+  nh diff pre --now -i examples/docs-inventory.yaml -d dc1-core-1
+      what changed, no expectation file needed
+  nh expect --from runs/2026-12-26T1836Z-snap-pre/snapshot.json -o expected.yaml
+      then edit it and `nh verify`, to assert what the ticket promised
+```
+
+`23/24 command(s)` is not an error - one command in the set is not available on
+every release, and the snapshot records which. `20 fact group(s)` is what was
+successfully parsed into facts that can be compared later.
+
+Note what it tells you to do next. There are two ways on from here and the tool
+names both rather than assuming:
+
+- **`nh diff`** when you want to know *what changed*. No expectation file, no
+  editing, works for any change.
+- **`nh expect` → `nh verify`** when you want to assert *what the ticket
+  promised*. More work, and the only one that catches "the change did not break
+  anything, and also did not do anything".
+
+Use `diff` by default. Use `expect`/`verify` when a ticket has to be signed off
+against what it claimed it would do.
+
+---
+
+## `nh expect`
+
+**Draft an expectation file from a snapshot, for you to edit.**
+
+```text
+$ nh expect --from runs/2026-12-26T1836Z-snap-pre/snapshot.json -o runs/expected.yaml
+
+wrote runs/expected.yaml
+
+Edit it: every line says what was already true. Change the ones the ticket
+changes, delete what it does not care about, then:
+  nh verify --expect runs/expected.yaml
+```
+
+The draft describes what was **already true**. That is the point: you do not
+write an expectation from scratch, you take the current state and edit the
+handful of lines the change is supposed to alter, then delete everything the
+ticket does not care about.
+
+Writing an expectation from nothing is how you end up asserting the wrong I-SID
+on the wrong port with great confidence. Starting from what the switch actually
+said means every line you did not touch is already correct.
+
+---
+
+## `nh verify`
+
+**Read the switches and check them against an expectation file.**
+
+```text
+$ nh verify -i examples/docs-inventory.yaml --offline examples/offline -d dc1-core-1 --expect runs/expected.yaml --no-log
+
+nh verify · read-back after the change
+2026-12-26T18:36:25+00:00 · 1 switch(es) · 108 check(s) · 105 pass · 3 warn
+
+WARN  dc1-core-1  (0 failed, 3 warned, 105 passed of 108)
+    WARN  isid  I-SID 20040 convention  I-SID 20040: 20040 is not 7 digits, so it follows no scheme here. Recorded, not corrected - genuine exceptions exist.
+    WARN  isid  I-SID 20060 convention  I-SID 20060: 20060 is not 7 digits, so it follows no scheme here. Recorded, not corrected - genuine exceptions exist.
+    WARN  isid  I-SID 40000 convention  I-SID 40000: 40000 is not 7 digits, so it follows no scheme here. Recorded, not corrected - genuine exceptions exist.
+
+RESULT: PASS - 108 check(s) on 1 switch(es)
+```
+
+108 checks from one expectation file, on one switch. `PASS` here means every
+one of them ran and was satisfied - had any been unreadable it would be
+`INCOMPLETE` instead, with the skipped ones listed.
+
+This is the "read" step of generate-read-apply: the thing you paste into the
+ticket to show the change did what it said.
+
+---
+
+## `nh diff`
+
+**What changed between two snapshots.**
+
+```text
+$ nh diff pre post -o runs
+
+nh diff · pre (2026-12-26T18:36:25+00:00) -> post (2026-12-26T18:36:25+00:00)
+1 switch(es) compared · 1 change(s) on 1
+
+dc1-core-1
+   port_states
+      ~ 1/3  oper_up: true -> false
+
+RESULT: CHANGED - 1 changed
+```
+
+One change, named precisely: port `1/3` went from up to down on `dc1-core-1`,
+and nothing else about that switch moved.
+
+**This is the command that exists because of a specific daily annoyance.**
+Extreme switches print an execution-time banner at the top of nearly every
+command:
+
+```
+************************************************************************************
+		Command Execution Time: Sun Nov 22 18:29:56 2026 UTC
+************************************************************************************
+```
+
+Diff two captures taken a minute apart with any ordinary diff tool and every
+single command reports a difference, because the clock moved. `nh diff`
+compares *parsed facts*, not text, so the banner is not in the comparison at
+all - along with uptimes, counters and every other field that changes on its
+own. What is left is what somebody did.
+
+You do not need a second snapshot. `--now` reads the switches live and compares
+against a stored one:
+
+```text
+$ nh diff pre --now -i examples/docs-inventory.yaml --offline examples/offline-after -d dc1-core-1 -o runs
+
+run directory: runs/2026-12-26T1836Z-diff-now
+
+nh diff · pre (2026-12-26T18:36:25+00:00) -> now (2026-12-26T18:36:26+00:00)
+1 switch(es) compared · 1 change(s) on 1
+
+dc1-core-1
+   port_states
+      ~ 1/3  oper_up: true -> false
+
+RESULT: CHANGED - 1 changed
+```
+
+A label (`pre`, `post`) resolves to the newest run with that label. A path to a
+`snapshot.json` works too, and `last` means the most recent snapshot of any
+label.
+
+---
+
+## `nh where`
+
+**Which switch and which port is this MAC, IP or hostname on.**
+
+A MAC appears in the forwarding table of nearly every switch in its service,
+and all but one of those rows is the switch telling you *which way it forwards*,
+not where the device is. Believing the first hit is how you end up at the wrong
+patch panel.
+
+So every sighting is **placed**, and only `edge` - a front port with nothing
+switch-like behind it - means the device is there:
+
+```text
+$ nh where -i examples/docs-inventory.yaml --offline examples/offline --site dc1 --no-log 0c:bc:fa:d2:01:01
+
+nh where · 5 switch(es) read · 1 target(s)
+
+DIRECTION ONLY  0c:bc:fa:d2:01:01
+                not on any switch that was read: dc1-core-4 learned it over the fabric from fe-03. Look there
+
+```
+
+`DIRECTION ONLY`, and it names the next place to look. `dc1-core-4` learned
+that MAC over the fabric from `fe-03`, so `fe-03` is where to ask next. (The
+name comes from the switch's own `DEST-SYSNAME`, which is why it is the
+switch's hostname rather than the inventory's name for it.)
+
+### In a DvR estate
+
+In a DvR estate the Controllers hold the routing interfaces, so an edge switch
+has no ARP table and ARP alone answers nothing. `show dvr host-entries` is read
+first:
+
+```text
+$ nh where -i examples/docs-inventory.yaml --offline examples/offline --site dc2 --no-log 10.10.40.2
+
+nh where · 2 switch(es) read · 1 target(s)
+
+FOUND           10.10.40.2 = 00:50:79:66:68:07 (DvR: dc2-ctrl-2; ARP: dc2-ctrl-2)
+                on dc2-ctrl-2 port 1/4 (I-SID 20040), from that node's own DvR host-entries - it learned the host on its own UNI port, so the port is real
+                note: dc2-ctrl-1, dc2-ctrl-2 have paired with no other DvR node (Remote: 0 out of 0), so each knows only its own ports. In a working domain one node answers for all of them - this one is not distributing
+
+```
+
+Three things in that answer:
+
+1. **Where the MAC came from** - `DvR: dc2-ctrl-2; ARP: dc2-ctrl-2`. If two
+   switches disagree about a MAC, that is itself the finding.
+2. **Why the port is real** - the node learned the host on its own UNI port.
+   On any other row the port is the local path towards the owner, not the
+   access port, and saying so is the difference between a location and a
+   direction.
+3. **That the domain is not healthy** - these two Controllers have paired with
+   nobody, so each knows only its own ports.
+
+Normally **one node per domain is enough**: a node that has paired with the
+domain holds what its peers distributed, and `nh where` stops there rather than
+logging in to the rest. It checks that from `show dvr members`, which prints
+`<resolved> out of <total>`. When those do not match, asking one node proves
+nothing:
+
+```text
+$ nh where -i examples/docs-inventory.yaml --offline examples/offline --site dc2 -d dc2-ctrl-1 --no-log 10.10.40.2
+
+nh where · 1 switch(es) read · 1 target(s)
+
+INCOMPLETE      10.10.40.2
+                not in ARP, and not in DvR on the 1 node(s) asked - this DvR search was partial - only 1 of the domain's 2 DvR node(s) were asked. A node answers only for hosts on its own ports, so this is not absence
+                note: dc2-ctrl-1 has paired with no other DvR node (Remote: 0 out of 0), so each knows only its own ports. In a working domain one node answers for all of them - this one is not distributing
+
+```
+
+`INCOMPLETE`, never `NOT FOUND`. An empty answer from one DvR node reads
+exactly like "that host does not exist", and acting on it means walking to a
+patch panel that never had the device. The two notes separate the two problems,
+because "select more switches" is the wrong advice when DvR distribution is the
+thing that is down.
+
+### Without DvR
+
+Office estates need nothing special - the IP resolves through the switches' own
+ARP and the MAC is placed by the forwarding tables, with no DvR step and no DvR
+caveats. The one requirement is that **something in the selection routes for the
+address**: a switch only has ARP for a subnet it is the gateway for. If your
+gateway is a firewall, give `nh where` the MAC instead, which needs no gateway.
+
+**ERS is one hop short.** There is no ERS forwarding-table parser, so when the
+trail ends at an ERS access switch `nh where` names that switch and says it
+cannot read it, rather than guessing.
+
+---
+
+## `nh run`
+
+**Send one read-only show command to many switches.**
+
+The raw form is a `cat` of every switch's answer, with a header per device -
+useful when you want to read exactly what the switch said.
+
+The interesting form is `--parse`, which turns the output into typed records
+and tables them, so you can sort and filter instead of reading thirty screens:
+
+```text
+$ nh run -i examples/docs-inventory.yaml --offline examples/offline --site dc1 -c "show mlt" --parse \
+       --field device,mlt_id,name,members,current_type --row-where admin_type=smlt --no-log
+
+DEVICE      MLT_ID  NAME                MEMBERS               CURRENT_TYPE
+----------  ------  ------------------  --------------------  ------------
+dc1-core-1  20      smlt-fe03           1/5                   norm
+dc1-core-2  20      smlt-fe03           1/5                   norm
+dc1-edge-9  35      MLT035.s.1/2/23/24  1/1, 1/2, 1/23, 1/24  smlt
+dc1-edge-9  38      s129                1/29                  smlt
+dc1-edge-9  196     f110                1/10                  smlt
+dc1-edge-9  197     f143                1/43                  smlt
+dc1-edge-9  198     f115                1/15                  smlt
+dc1-edge-9  199     f145                1/45                  smlt
+dc1-edge-9  200     f146                1/46                  smlt
+```
+
+That is one line answering a question that is otherwise a careful read of five
+switches: *which MLTs are configured as SMLT, and what are they actually doing?*
+`dc1-core-1` and `dc1-core-2` say `admin_type=smlt` but `current_type=norm` -
+the same fault `nh preflight` fails on, found here by filtering.
+
+| Flag | Does |
+|---|---|
+| `-c CMD` | the command, repeatable. Words may be abbreviated as on the switch |
+| `--parse` | parse into records and table them |
+| `--field A,B` | only these columns |
+| `--row-where FIELD=VALUE` | only rows matching - **rows**, not switches |
+| `--csv FILE`, `--json` | write it out |
+| `--parsable` | list every command `--parse` understands, and exit |
+
+> `--row-where` filters **rows of output**; `--where` filters **which switches
+> to ask**. They are deliberately different words because they are different
+> objects, and having one flag mean both was a bug once.
+
+Only read-only commands are accepted, and that is enforced by the session
+library before anything is sent - not by a word list in this tool.
+
+---
+
+## `nh dns`
+
+**Resolve many names or addresses at once.**
+
+```text
+$ nh dns one.one.one.one dns.google
+
+QUERY            RESULT            STATUS  COUNT
+---------------  ----------------  ------  -----
+dns.google       8.8.4.4, 8.8.8.8  ok      2
+one.one.one.one  1.1.1.1, 1.0.0.1  ok      2
+
+2 looked up · 2 resolved · 2 with more than one address
+```
+
+And in reverse, which is the direction that gets used in practice - *what is
+registered in this subnet?*
+
+```text
+$ nh dns --reverse 1.1.1.1 8.8.8.8
+
+QUERY    RESULT                                 STATUS  COUNT
+-------  -------------------------------------  ------  -----
+1.1.1.1  one.one.one.one, 1.1.1.1.in-addr.arpa  ok      2
+8.8.8.8  dns.google, 8.8.8.8.in-addr.arpa       ok      2
+
+2 looked up · 2 resolved · 2 with more than one address
+```
+
+Input comes from wherever is convenient: arguments, `-f file`, `-f -` for a
+pipe, a CIDR, or the inventory itself. The `COUNT` column and the
+`with more than one address` summary exist because a name with two A records,
+or an address with two PTRs, is usually the thing you were looking for.
+
+---
+
+## Workflows end to end
+
+### A change window
+
+```bash
+nh health   --site dc1 --list          # check the selection first
+nh health   --site dc1                 # what is already broken, before you touch it
+nh preflight --group wave-1            # is it safe to reboot these
+nh snap     --group wave-1 --label pre # the evidence, before
+#   ... make the change ...
+nh diff     pre --now --group wave-1   # what actually changed
+```
+
+Four commands, and the last one is the one you paste into the ticket. If the
+ticket needs a signed-off assertion rather than a changelog, swap the last step:
+
+```bash
+nh expect --from runs/<run>/snapshot.json -o expected.yaml
+#   ... edit expected.yaml: change what the ticket changes, delete the rest ...
+nh verify --group wave-1 --expect expected.yaml
+```
+
+### An upgrade, in waves
+
+```bash
+nh health    --where upgrade_group=wave-1     # is the wave healthy to begin with
+nh preflight --where upgrade_group=wave-1     # can these reboot
+nh snap      --where upgrade_group=wave-1 --label pre-w1
+#   ... upgrade ...
+nh diff      pre-w1 --now --where upgrade_group=wave-1
+```
+
+Put `upgrade_group` in the inventory once and `--where` filters on it
+immediately. Nothing in `nh` knows what an upgrade group is.
+
+### Somebody asks where a device is
+
+```bash
+nh where --site dc1 00:50:79:aa:bb:cc     # a MAC, in any spelling
+nh where --site dc1 10.7.35.10            # an IP: DvR first, then ARP
+nh where --site dc1 -f macs.txt           # a pasted column of them
+```
+
+### Something is wrong and you do not know what
+
+```bash
+nh health --site dc1                              # start here
+nh run --site dc1 -c "show isis adjacencies" --parse --row-where state=DOWN
+nh diff last --now --site dc1                      # changed since the last snapshot?
+```
+
+---
+
+## Where the facts come from
+
+Parsing is [`fabric-weft`](https://github.com/timoooonnn-s/fabric-engine-parser),
+a separate library of frozen dataclass parsers for Fabric Engine show commands.
+`nh` does not parse anything itself: it selects switches, runs read-only
+commands, turns records into facts, and judges them.
+
+If a command has no parser, `nh` says so and the check becomes a `SKIP`, which
+becomes `INCOMPLETE`. It does not guess, and it does not quietly pass.
+

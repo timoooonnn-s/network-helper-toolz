@@ -65,95 +65,52 @@ declared, the second needs you to declare it.
 | **`nh dns`** | Resolve a lot of names or addresses, taking the list from a file, a pipe, the command line, a CIDR, or the inventory. |
 | **`nh run`** | Send one read-only show command to many switches, optionally parsed into a single table you can sort, filter and export. |
 
+**[docs/commands.md](docs/commands.md) documents every command with real
+example output** - produced by replaying the repository's own captures, so you
+can reproduce any of it from a clone with no switches and no network.
+
+### What it can actually do
+
+| | |
+|---|---|
+| **Find what is already broken** | IS-IS adjacencies, port oper state against admin state, MLT and SMLT membership, vIST, I-SID consistency, L3 and gateway state - with no baseline and no expectation file |
+| **Say whether a reboot is safe** | Which services have a second path and which do not. Catches an MLT configured as SMLT but *running* as `norm`, which is the one a human reading `show mlt` misses |
+| **Keep the evidence** | A timestamped run directory per run: summary, log, parsed facts, and every switch's verbatim output. `show running-config` deliberately excluded, because it carries SNMP and RADIUS secrets |
+| **Compare two points in time** | Parsed facts, not text - so the execution-time banner, uptimes and counters are not in the comparison. `--now` re-reads the switches and compares against a stored snapshot |
+| **Assert what a ticket promised** | Seeded from a snapshot so you edit rather than write, then checked line by line with the command each finding came from |
+| **Locate an end device** | MAC, IP or hostname, in any spelling, one or forty. Places every sighting and never reports a direction as a location |
+| **Ask many switches one question** | Any read-only show command, optionally parsed into one table you can filter by row and export as CSV or JSON |
+| **Resolve names in bulk** | From arguments, a file, a pipe, a CIDR or the inventory itself, forward or reverse |
+| **Select switches by anything** | Name, glob, site, role, group, platform, or any column or `data:` key you put in the inventory - `--where upgrade_group=wave-2` needs no code change |
+| **Run with no network at all** | Replay saved captures with `--offline`, or print the exact commands a run would send with `--dry-run` |
+
+### What it will not do
+
+| | |
+|---|---|
+| **Change anything** | Not a word list - every command goes through fabric-weft's read-only guard before it is sent |
+| **Guess** | A command with no parser, an unreachable switch or a missing feature becomes `INCOMPLETE`, never a pass |
+| **Correct an I-SID** | A numbering-convention breach is reported, never normalised - genuine exceptions exist |
+| **Read an ERS forwarding table** | No parser yet, so `nh where` names the ERS switch and says it cannot read it |
+
 ### `nh where`, and why it is not just grep
 
 A MAC appears in the forwarding table of nearly every switch in its service,
 and all but one of those rows is the switch telling you **which way it
 forwards**, not where the device is. Reading a MAC table and believing the
 first hit is how you end up at the wrong patch panel. So every sighting is
-placed, and only one placement means "here":
+placed, and only `edge` - a front port with nothing switch-like behind it -
+means the device is there. Everything else is reported as a direction **and
+names the next place to look**.
 
-| | |
-|---|---|
-| `edge` | a front port with nothing switch-like behind it. **This is the answer.** |
-| `behind-switch` | a front port whose LLDP neighbour is a switch - it is further down |
-| `uplink` | an NNI or an MLT towards the fabric: a direction, nothing more |
-| `fabric` | learned over SPB from another BEB, which the row names |
-| `ist-peer` | on the vIST peer's leg; this switch forwards for it, does not own it |
-| `self` / `cpu` | the switch's own address |
+In a DvR estate an IP is resolved through `show dvr host-entries` before ARP,
+because only the Controllers route and an edge switch has no ARP table.
+Normally one node per domain is enough, and when it is not, the answer is
+`INCOMPLETE` rather than `NOT FOUND` - an empty answer from one DvR node reads
+exactly like "no such host".
 
-Anything but `edge` is reported as a direction **and names the next place to
-look**. Both MAC tables are read, because on a flex-UNI port the switch learns
-end devices in the I-SID table and *not* in the VLAN one.
-
-An MLT is not automatically an uplink: a `LOCAL` I-SID entry on `u:MLT-408` is
-a dual-homed server on an LACP pair, which is precisely the thing people are
-hunting. A MAC is accepted in every spelling anybody pastes - colons, hyphens,
-dots or none.
-
-**ERS is one hop short.** fabric-weft has no ERS forwarding-table parser, so
-when the trail ends at an ERS access switch `nh where` names that switch and
-says it cannot read it, rather than guessing.
-
-#### An IP in a DvR estate: usually one switch, and it says when it is not
-
-In a DvR estate the Controllers hold the routing interfaces, so an edge switch
-has no ARP table to ask and ARP alone answers nothing anywhere.
-`show dvr host-entries` is where the mapping lives.
-
-**Normally one node per domain is enough.** A node that has paired with the
-domain holds the entries its peers distributed, so its host table is the
-domain's and not just its own - and `nh where` stops there rather than logging
-in to anything else. It does not take that on trust: `show dvr members` prints
-`<resolved> out of <total>`, and when those match the search is complete from
-that one answer.
-
-When they do not match, one node knows only the hosts on its own ports, and
-`nh where` says so instead of reporting absence:
-
-```
-INCOMPLETE      10.10.40.2
-                not in ARP, and not in DvR on the 1 node(s) asked - this DvR
-                search was partial - only 1 of the domain's 4 DvR node(s) were
-                asked
-                note: fe-01 has paired with no other DvR node (Remote: 0 out of
-                0), so each knows only its own ports. In a working domain one
-                node answers for all of them - this one is not distributing
-```
-
-Those are two different problems and the tool separates them, because "ask more
-switches" is the wrong advice when the real fault is that DvR distribution is
-down. A search is `INCOMPLETE` - never `NOT FOUND` - when a node could not be
-read, or when no node could answer for the domain and not all of them were
-asked.
-
-**A distributed entry is not a local one.** On a paired node a peer's host
-appears as `DYNAMIC … PORT 1/1 … NEXT HOP fe-02`, where `1/1` is *this* node's
-fabric uplink. Only an entry whose `NEXT HOP` is the answering node itself has a
-port worth walking to; everything else is a direction that names the node to ask
-next. Reading `DYNAMIC` alone as "learned here" reports a real switch and a real
-port with the host on neither.
-
-#### Without DvR it works the same way
-
-Office estates with no DvR need nothing special: the IP is resolved through the
-switches' own ARP and the MAC is then placed by the forwarding tables, exactly as
-before. No DvR node in the selection means no DvR step and no DvR caveats.
-
-```
-DIRECTION ONLY  192.168.255.2 = 0c:e7:42:7f:01:01 (ARP: fe-01, fe-02)
-                not on any switch that was read: fe-01 learned it over the
-                fabric from fe-02. Look there
-```
-
-The one requirement is that **something in the selection routes for the
-address** - a switch only has an ARP entry for a subnet it is the gateway for.
-If the gateway is a firewall or a router rather than one of these switches, the
-IP cannot be resolved on the switches at all; give `nh where` the MAC instead,
-which needs no gateway.
-
-ARP is read and merged in both cases: a node can hold an ARP entry for a host
-DvR has not distributed yet.
+Full detail, with real output for every case:
+**[docs/commands.md#nh-where](docs/commands.md#nh-where)**.
 
 ---
 

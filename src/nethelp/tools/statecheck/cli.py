@@ -124,11 +124,6 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     )
     _add_read_args(verify)
     verify.add_argument("--expect", required=True, type=Path, help="the expectation YAML")
-    verify.add_argument(
-        "--allow-skips",
-        action="store_true",
-        help="accept checks that could not run; the report still names every one",
-    )
     verify.set_defaults(handler=run_verify)
 
 
@@ -136,6 +131,15 @@ def _add_read_args(parser: argparse.ArgumentParser) -> None:
     add_selection(parser)
     add_run_mode(parser)
     add_output(parser)
+    # On every reading command, not just `verify`: each of them can skip a check
+    # it could not run, and each of them prints the same "accept them
+    # deliberately with --allow-skips" advice when it does. Registering it on
+    # one of the three made that advice an error on the other two.
+    parser.add_argument(
+        "--allow-skips",
+        action="store_true",
+        help="accept checks that could not run; the report still names every one",
+    )
     group = parser.add_argument_group("what to read")
     group.add_argument(
         "--groups",
@@ -237,6 +241,7 @@ def run_health(args: argparse.Namespace) -> int:
         label="pre-change health",
         started_at=datetime.now(UTC).replace(microsecond=0).isoformat(),
     )
+    result.allow_skips = args.allow_skips
     for capture in captures:
         device = DeviceResult(
             capture.name, capture.reachable, capture.error, list(capture.warnings)
@@ -265,6 +270,7 @@ def run_preflight(args: argparse.Namespace) -> int:
         label=f"safe to reboot{f' onto {args.target_release}' if args.target_release else ''}",
         started_at=datetime.now(UTC).replace(microsecond=0).isoformat(),
     )
+    result.allow_skips = args.allow_skips
     for capture in captures:
         device = DeviceResult(
             capture.name, capture.reachable, capture.error, list(capture.warnings)
