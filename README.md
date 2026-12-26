@@ -95,6 +95,55 @@ dots or none.
 when the trail ends at an ERS access switch `nh where` names that switch and
 says it cannot read it, rather than guessing.
 
+#### An IP in a DvR estate is a search, not a lookup
+
+In a DvR estate the Controllers hold the routing interfaces, so an edge switch
+has no ARP table to ask and ARP alone answers nothing anywhere.
+`show dvr host-entries` is where the mapping lives - with a trap measured on a
+live 9.4 Controller pair, not read anywhere:
+
+> **A DvR node answers only for the hosts on its own UNI ports.** fe-01 held
+> `10.10.40.1`, fe-02 held `10.10.40.2`, and `show dvr host-entries ipv4
+> 10.10.40.2` asked on fe-01 answered `0 out of 2`. Not a pointer to fe-02, not
+> an error - an empty table that reads exactly like *"that host does not
+> exist"*.
+
+So `nh where` asks **every** DvR node in the selection and merges the answers,
+and it will not report absence from a partial search. The dangerous case is not
+an unreachable switch, which is obvious; it is a search that *succeeds*: select
+one Controller of a pair, ask for the other one's host, and everything works -
+one node, reachable, answering normally, finding nothing.
+
+The only thing that exposes it is the domain's own member count, so `nh where`
+reads `show dvr members` too and compares. A search that covered fewer nodes
+than the domain claims, or that could not read one, or whose answer names a
+node that was not selected, is **`INCOMPLETE`** and exits 2 - never
+`NOT FOUND`:
+
+```
+INCOMPLETE      10.10.40.2
+                not in ARP, and not in DvR on the 1 node(s) asked - this DvR
+                search was partial - only 1 of the domain's 2 DvR node(s) were
+                asked. A node answers only for hosts on its own ports, so this
+                is not absence
+```
+
+Asked across the whole domain, the same question is answered from the node that
+really owns the host, and the port is one you can go and look at - a DvR node
+learns a host on its own UNI port and nowhere else, so only on its own entry
+does the port mean the access port rather than a direction:
+
+```
+FOUND           10.10.40.2 = 00:50:79:66:68:07 (DvR: fe-02; ARP: fe-02)
+                on fe-02 port 1/4 (I-SID 20040), from that node's own DvR
+                host-entries - it learned the host on its own UNI port, so the
+                port is real
+```
+
+ARP is still read and still merged: a node can hold an ARP entry for a host DvR
+has not distributed yet, and outside a DvR estate it is the only answer there
+is.
+
 ---
 
 ## Install

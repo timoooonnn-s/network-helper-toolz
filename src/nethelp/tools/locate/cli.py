@@ -21,6 +21,7 @@ from nethelp.core.collect import Ask, collect
 from nethelp.core.facts import facts_for
 from nethelp.core.runlog import RunLog
 from nethelp.tools.dns.resolve import forward
+from nethelp.tools.locate import dvr
 from nethelp.tools.locate.trace import (
     MacFormat,
     Sighting,
@@ -53,8 +54,15 @@ examples:
   cat macs.txt | nh where --site dc1 -f -     from a pipe
   nh where --site dc1 aa:bb:.. --all          every sighting, not just the answer
 
-A hostname is resolved on this machine, an IP through the switches' own ARP
-tables - so an IP only resolves if one of the selected switches routes for it.
+A hostname is resolved on this machine. An IP is resolved on the switches: DvR
+host-entries first, then ARP. In a DvR estate only the Controllers route, so an
+edge switch has no ARP table and ARP alone would answer nothing anywhere.
+
+A DvR node answers only for the hosts on its OWN ports - asked about any other
+host it returns an empty table, which reads exactly like "no such host". So
+every DvR node in the selection is asked and the answers are merged, and when
+one of them could not be read, or an answer names a node that was not in the
+selection, the result is INCOMPLETE and never NOT FOUND.
 """
 
 #: Classification needs LLDP, MLT and the IS-IS interfaces: without them every
@@ -66,7 +74,14 @@ ASKS: tuple[Ask, ...] = (
     Ask("show mlt", "topology", absent_ok=True),
     Ask("show isis interface", "topology", absent_ok=True),
 )
+#: Asked only when there is an IP to resolve. DvR first: in a DvR estate the
+#: Controllers hold the routing interfaces, so an edge switch has no ARP table
+#: and ARP alone would find nothing anywhere.
 ARP_ASK = Ask("show ip arp", "arp", absent_ok=True)
+DVR_ASK = Ask(dvr.COMMAND, "dvr", absent_ok=True)
+#: Asked with it: without the domain's own member count, asking one node of a
+#: two-node domain is indistinguishable from asking all of it.
+DVR_MEMBERS_ASK = Ask(dvr.MEMBERS, "dvr", absent_ok=True)
 
 
 def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -98,6 +113,23 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     add_run_mode(parser)
     add_output(parser)
     parser.set_defaults(handler=run_where)
+
+
+def _nothing_resolved(found: dvr.DvrSearch) -> str:
+    """Why an IP resolved to nothing - which is not the same as "not there"."""
+    if not found.in_a_dvr_estate:
+        return (
+            "no ARP entry for it on any switch that was read, and none of them is in a "
+            "DvR domain - either nothing has talked to its gateway recently, or its "
+            "gateway is not one of these switches"
+        )
+    caveat = found.caveat()
+    if caveat:
+        return f"not in ARP, and not in DvR on the {len(found.asked)} node(s) asked - {caveat}"
+    return (
+        f"not in ARP, and not in DvR on any of the {len(found.asked)} DvR node(s) in the "
+        f"selection - which is the whole of it, so the host has not spoken to its gateway"
+    )
 
 
 def _items(args: argparse.Namespace) -> list[str]:
@@ -180,7 +212,7 @@ def run_where(args: argparse.Namespace) -> int:
     if not supported:
         sys.exit("no VOSS switches in the selection; nothing can be read")
 
-    asks = list(ASKS) + ([ARP_ASK] if ips else [])
+    asks = list(ASKS) + ([DVR_ASK, DVR_MEMBERS_ASK, ARP_ASK] if ips else [])
     factory = resolve_factory(args)
 
     log = None if args.no_log else RunLog(args.runs_dir, "where", items[0])
@@ -210,27 +242,43 @@ def run_where(args: argparse.Namespace) -> int:
 
     facts_by_device = {c.name: facts_for(c) for c in answered}
 
-    # An IP is resolved through the switches' own ARP, which is the only place
-    # that mapping exists at the moment the question is asked.
+    # An IP is resolved through the switches themselves, because that mapping
+    # exists nowhere else at the moment the question is asked. DvR host-entries
+    # first, then ARP: in a DvR estate only the Controllers route, so an edge
+    # switch has no ARP table and ARP alone would answer nothing anywhere.
+    unread = tuple(c.name for c in captures if not c.reachable)
     for ip in dict.fromkeys(ips):
-        found = macs_for_ip(facts_by_device, ip)
         trace = next((t for t in traces if t.query.endswith(f"({ip})")), None)
         if trace is None:
             trace = Trace(query=ip)
             traces.append(trace)
-        if not found:
-            trace.note = (
-                "no ARP entry for it on any switch that was read - either nothing has "
-                "talked to its gateway recently, or its gateway is not one of these switches"
-            )
-            continue
-        for mac in found.values():
+
+        found = dvr.search(facts_by_device, ip, unread)
+        trace.dvr = found
+        sources: list[str] = []
+        for mac in found.macs:
             if mac not in trace.macs:
                 trace.macs.append(mac)
-        # Name the switch whose ARP answered: if two disagree, that is itself
-        # the finding, and if one is wrong you want to know which to clear.
-        who = ", ".join(sorted(found))
-        trace.query = f"{trace.query} = {', '.join(trace.macs)} (ARP: {who})"
+        if found.macs:
+            who = ", ".join(sorted({h.device for h in found.hits}))
+            sources.append(f"DvR: {who}")
+
+        # ARP is still read and still merged: a node can hold an ARP entry for
+        # a host DvR has not distributed yet, and on a non-DvR estate it is the
+        # only answer there is.
+        by_arp = macs_for_ip(facts_by_device, ip)
+        for mac in by_arp.values():
+            if mac not in trace.macs:
+                trace.macs.append(mac)
+        if by_arp:
+            sources.append(f"ARP: {', '.join(sorted(by_arp))}")
+
+        if not trace.macs:
+            trace.note = _nothing_resolved(found)
+            continue
+        # Name the switches that answered: if two disagree that is itself the
+        # finding, and if one is wrong you want to know which to go and clear.
+        trace.query = f"{trace.query} = {', '.join(trace.macs)} ({'; '.join(sources)})"
 
     for query, mac in macs.items():
         # Echo the canonical spelling when the query used another one: the
@@ -258,6 +306,13 @@ def run_where(args: argparse.Namespace) -> int:
         verdict = trace.verdict.upper()
         print(f"{verdict:<16}{trace.query}")
         print(f"                {trace.summary()}")
+        # Printed even when the answer looks confident: the host was found, but
+        # a node nobody asked may hold a second, staler entry for the same
+        # address, and that is worth knowing. Not repeated when there is no
+        # answer at all - `_nothing_resolved` has already said it.
+        caveat = trace.dvr.caveat() if trace.dvr is not None else None
+        if caveat and trace.macs:
+            print(f"                note: {caveat}")
         shown = (
             sorted(trace.sightings, key=_row_sort)
             if args.all
@@ -288,6 +343,10 @@ def run_where(args: argparse.Namespace) -> int:
         print(f"run directory: {log.dir}")
 
     if any(not c.reachable for c in captures):
+        return 2
+    # A DvR search that did not cover the estate cannot report absence, so it
+    # exits INCOMPLETE and not FAIL - a SKIP must never roll up into a verdict.
+    if any(t.verdict == "incomplete" for t in traces):
         return 2
     located = sum(1 for t in traces if t.located)
     if located == len(traces):

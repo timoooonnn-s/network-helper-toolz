@@ -18,3 +18,20 @@ Each file is named as `fabric-engine-parser` names it - spaces to `_`, hyphens
 kept. `nethelp.core.runners.CaptureRunner` reads both that spelling and
 `command_slug()`'s, because the library disagrees with itself; see its
 docstring.
+
+## `fe-9.4-dojo-dvr4-fe-01/`, `fe-9.4-dojo-dvr4-fe-02/`
+
+Two real **DvR Controllers**, read over the serial console on 2026-12-26 after
+DvR was configured by hand on the fabric-dojo lab (FE 9.4.0.0, 5520-24T). Both
+sets are here on purpose and neither is redundant: each Controller holds only
+its own host (`fe-01` has `10.10.40.1`, `fe-02` has `10.10.40.2`) and each names
+only itself in `show dvr members` while both print `1 out of 2`.
+
+That pair is the whole evidence for `nh where`'s DvR rules, so one of them alone
+would be a capture set that looks like a complete DvR domain - the exact mistake
+`tests/test_locate_dvr.py` exists to prevent. Ask `fe-01` alone for
+`10.10.40.2` and everything succeeds: one node, reachable, answering normally,
+finding nothing. Only the member count shows half the estate was never asked.
+
+The addresses ending `.252` and `.253` are the Controllers' own interface
+addresses, which appear as `LOCAL` entries on `cpp` and are not hosts.

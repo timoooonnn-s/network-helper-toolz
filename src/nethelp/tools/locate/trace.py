@@ -373,6 +373,29 @@ class Trace:
     note: str = ""
     """Why there is no answer, when there is none."""
 
+    dvr: Any = None
+    """The `DvrSearch` for an IP target, when there was one.
+
+    It carries two things the forwarding tables cannot: a port learned from the
+    node that owns the host, and - more importantly - whether the search was
+    complete. A DvR node answers only for hosts on its own UNI ports, so a
+    search that skipped a node proves nothing, and `not found` must not be
+    printed from it.
+    """
+
+    @property
+    def dvr_location(self) -> Any | None:
+        """The DvR hit that names a real access port, if any."""
+        found = self.dvr
+        if found is None:
+            return None
+        return next((h for h in found.hits if h.is_location), None)
+
+    @property
+    def dvr_incomplete(self) -> bool:
+        """Whether an empty result here is about the question, not the host."""
+        return self.dvr is not None and not self.dvr.complete
+
     @property
     def best(self) -> Sighting | None:
         if not self.sightings:
@@ -382,21 +405,43 @@ class Trace:
     @property
     def located(self) -> bool:
         best = self.best
-        return best is not None and best.placement in HERE
+        if best is not None and best.placement in HERE:
+            return True
+        # DvR can place a host the forwarding tables cannot: the owning node
+        # names the access port itself, and that is a location by any measure.
+        return self.dvr_location is not None
 
     @property
     def verdict(self) -> str:
         best = self.best
-        if best is None:
-            return "not found"
-        if best.placement is Placement.EDGE:
+        if best is not None and best.placement is Placement.EDGE:
             return "found"
+        if self.dvr_location is not None:
+            return "found"
+        if best is None:
+            # Never "not found" from a search that did not cover the estate.
+            return "incomplete" if self.dvr_incomplete else "not found"
         return "direction only"
 
     def summary(self) -> str:
         """One sentence a human can act on."""
         best = self.best
+        placed = self.dvr_location
+        if placed is not None and (best is None or best.placement is not Placement.EDGE):
+            service = f" (I-SID {placed.l2_isid})" if placed.l2_isid else ""
+            return (
+                f"on {placed.device} port {placed.port}{service}, from that node's own DvR "
+                f"host-entries - it learned the host on its own UNI port, so the port is real"
+            )
         if best is None:
+            pointers = sorted(
+                {h.points_at for h in (self.dvr.hits if self.dvr else ()) if h.points_at}
+            )
+            if pointers:
+                return (
+                    f"not on any switch that was read. DvR points at {', '.join(pointers)} - "
+                    f"ask there; a node names only hosts on its own ports"
+                )
             return self.note or "not seen in any forwarding table that was read"
         if best.placement is Placement.EDGE:
             where = (
