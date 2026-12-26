@@ -83,6 +83,12 @@ def add_output(parser: argparse.ArgumentParser) -> None:
     )
     group.add_argument("--no-log", action="store_true", help="do not write a run directory")
     group.add_argument(
+        "--raw-verbatim",
+        action="store_true",
+        help="keep the execution-time banner in raw/ (it is stripped by default, "
+        "so an ordinary diff of two runs reports only real differences)",
+    )
+    group.add_argument(
         "-v",
         "--verbose",
         action="store_true",

@@ -160,7 +160,7 @@ def run(args: argparse.Namespace) -> int:
         for capture in captures:
             log.log_capture(capture)
             if factory.mode == "live":
-                log.write_raw(capture)
+                log.write_raw(capture, verbatim=args.raw_verbatim)
 
     unreachable = [c for c in captures if not c.reachable]
     answered = [c for c in captures if c.reachable]

@@ -184,7 +184,7 @@ def _read(
         for capture in captures:
             log.log_capture(capture)
             if factory.mode == "live":
-                log.write_raw(capture, skip=RAW_SKIP)
+                log.write_raw(capture, skip=RAW_SKIP, verbatim=args.raw_verbatim)
     return captures, facts, log
 
 

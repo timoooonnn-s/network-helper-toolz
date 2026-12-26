@@ -27,6 +27,7 @@ from pathlib import Path
 from fabric_weft.session import command_slug
 
 from nethelp.core.collect import DeviceCapture
+from nethelp.core.rawtext import strip_banner
 
 _SAFE = re.compile(r"[^A-Za-z0-9._-]+")
 
@@ -67,19 +68,30 @@ class RunLog:
                 + (f"  [{outcome.error}]" if outcome.error else "")
             )
 
-    def write_raw(self, capture: DeviceCapture, *, skip: tuple[str, ...] = ()) -> None:
+    def write_raw(
+        self,
+        capture: DeviceCapture,
+        *,
+        skip: tuple[str, ...] = (),
+        verbatim: bool = False,
+    ) -> None:
         """The text each command returned, one file per command.
 
         `skip` keeps a command's output off disk - the running-config holds SNMP
         users and RADIUS keys, and a tool that reads it for one field should not
         leave those behind.
+
+        The execution-time banner is removed unless `verbatim`, so that an
+        ordinary diff of two run directories reports only what the switch
+        actually said differently. See `nethelp.core.rawtext`.
         """
         device_dir = self.raw_dir / capture.name
         device_dir.mkdir(parents=True, exist_ok=True)
         for command, outcome in capture.outcomes.items():
             if any(command.startswith(s) for s in skip) or not outcome.text:
                 continue
-            (device_dir / f"{command_slug(command)}.txt").write_text(outcome.text, encoding="utf-8")
+            text = outcome.text if verbatim else strip_banner(outcome.text)
+            (device_dir / f"{command_slug(command)}.txt").write_text(text, encoding="utf-8")
 
     def write(self, name: str, text: str) -> Path:
         self.ensure()
