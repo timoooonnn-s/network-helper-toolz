@@ -154,10 +154,13 @@ def test_an_mlt_is_not_called_healthy_when_the_port_table_is_missing(sparse):
     with no row defaulted to *up* and every MLT on this switch read as healthy
     in silence. A skip is the honest answer.
     """
-    out = by_check(health_device(sparse), "mlt", "members")
-    assert out, "eight MLTs in the capture and nothing said about any of them"
-    assert all(f.status is Status.SKIP for f in out)
-    assert all("show interfaces gigabitEthernet state" in f.detail for f in out)
+    (finding,) = [f for f in by_check(health_device(sparse), "mlt", "members")]
+    assert finding.status is Status.SKIP
+    assert "show interfaces gigabitEthernet state" in finding.detail
+    # One finding for all eight, not eight copies of the same sentence - the
+    # argument the I-SID rule already makes about burying the report.
+    for mlt in sparse.mlts:
+        assert str(mlt.mlt_id) in finding.detail
 
 
 def test_a_member_missing_from_the_port_table_is_unknown_not_up(fe01, monkeypatch):

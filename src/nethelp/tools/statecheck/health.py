@@ -72,6 +72,35 @@ def _ok(device: str, group: str, subject: str, check: str, detail: str, command:
     return _f(device, group, subject, check, Status.PASS, detail, command)
 
 
+def _unread(facts: Facts, command: str, group: str, subject: str, check: str) -> list[Finding]:
+    """A skip when `command` could not be read, and nothing when it simply said nothing.
+
+    The difference matters and the two look identical from inside a rule: both
+    arrive as an empty tuple. A refused or absent command means nobody looked; a
+    command that answered with an empty table means there is nothing of that
+    kind on this switch, which is not a gap.
+
+    Without this a rule whose input is missing contributes no finding at all,
+    and the sweep reports health it never established. That is how a switch with
+    a pending software commit - which will reboot it onto the previous release
+    when the timer expires - read as clean because `show software` was refused.
+    """
+    why = facts.gaps.get(command)
+    if not why:
+        return []
+    return [
+        _f(
+            facts.device,
+            group,
+            subject,
+            check,
+            Status.SKIP,
+            f"not checked: {command} {why}",
+            command,
+        )
+    ]
+
+
 # --------------------------------------------------------------------------
 # per device
 # --------------------------------------------------------------------------
@@ -84,7 +113,12 @@ def health_device(facts: Facts) -> list[Finding]:
 
     # --- software state -----------------------------------------------------
     software = facts.software
-    if software is not None:
+    if software is None:
+        # The most consequential rule in this function needs this command. A
+        # switch with an uncommitted software commit will revert on a timer, and
+        # it used to read as clean here when `show software` was refused.
+        out += _unread(facts, "show software", "system", "software", "commit")
+    else:
         pending = getattr(software, "commit_timeout_minutes", None)
         auto_commit = getattr(software, "auto_commit", None)
         if auto_commit is False and pending:
@@ -196,6 +230,8 @@ def health_device(facts: Facts) -> list[Finding]:
 
     # --- LACP ---------------------------------------------------------------
     command = "show lacp interface"
+    if not facts.lacp_ports:
+        out += _unread(facts, command, "lacp", device, "partner")
     for port in facts.lacp_ports:
         partner = (port.partner_oper.system_id or "").lower()
         # Only ports the switch has actually selected into an aggregator. An
@@ -367,6 +403,28 @@ def health_device(facts: Facts) -> list[Finding]:
     # --- MLT and vIST --------------------------------------------------------
     command = "show mlt"
     states = index_by(facts.port_states, "port")
+    if facts.mlts and not states:
+        # One finding, not one per MLT. Without the port table no member of any
+        # MLT can be judged, and the reason is the same sentence every time -
+        # eight copies of it on a leaf with eight MLTs buries everything else,
+        # which is the argument the I-SID rule below already makes.
+        #
+        # This used to default a member with no row to `up`, so a run that could
+        # not read the port table found every MLT healthy and said nothing.
+        ids = ", ".join(str(m.mlt_id) for m in facts.mlts)
+        out.append(
+            _f(
+                device,
+                "mlt",
+                device,
+                "members",
+                Status.SKIP,
+                f"not checked: the members of MLT {ids} cannot be judged without "
+                f"{PORT_STATE_COMMAND}, which "
+                + (facts.gaps.get(PORT_STATE_COMMAND) or "gave nothing"),
+                PORT_STATE_COMMAND,
+            )
+        )
     for mlt in facts.mlts:
         subject = f"MLT {mlt.mlt_id}"
         members = tuple(mlt.members or ())
@@ -403,24 +461,7 @@ def health_device(facts: Facts) -> list[Finding]:
             )
             continue
         if not states:
-            # Without the port table there is nothing to judge the members
-            # against. This used to default a member with no row to `up`, so a
-            # run that could not read `show interfaces gigabitEthernet state`
-            # found every MLT healthy and said nothing - on a real 8.10 leaf
-            # that was eight MLTs, seven of them SMLT, checked against no data.
-            out.append(
-                _f(
-                    device,
-                    "mlt",
-                    subject,
-                    "members",
-                    Status.SKIP,
-                    "not checked: show interfaces gigabitEthernet state "
-                    + (facts.gaps.get(PORT_STATE_COMMAND) or "gave nothing"),
-                    PORT_STATE_COMMAND,
-                )
-            )
-            continue
+            continue  # reported once above, for every MLT at a time
         # A member the port table does not list at all is unknown, not up.
         unknown = [m for m in members if m not in states]
         down = [m for m in members if m in states and not states[m].oper_up]
@@ -518,8 +559,10 @@ def health_device(facts: Facts) -> list[Finding]:
         )
 
     # --- ports ---------------------------------------------------------------
-    command = "show interfaces gigabitEthernet state"
+    command = PORT_STATE_COMMAND
     port_states = facts.port_states
+    if not port_states:
+        out += _unread(facts, command, "ports", device, "oper")
     if port_states:
         # Only ports bound to something: an admin-up, unpatched access port is
         # normal and reporting all 40 of them buries the two that matter.
@@ -548,6 +591,8 @@ def health_device(facts: Facts) -> list[Finding]:
     # "these do not follow the scheme", not twelve copies of the same sentence.
     # A VLAN mismatch is reported per I-SID, because each one is its own fact.
     command = "show i-sid"
+    if not facts.isids:
+        out += _unread(facts, command, "isid", "numbering", "convention")
     off_scheme: list[str] = []
     for isid in facts.isids:
         if not isinstance(isid.isid, int) or isid.isid >= 15999999:
@@ -591,6 +636,11 @@ def health_device(facts: Facts) -> list[Finding]:
 
     # --- service actually in the fabric ----------------------------------------
     spbm = facts.spbm_isids
+    if facts.isids and not spbm:
+        # "configured here but not in the IS-IS database" is one of the few
+        # findings that explains a service nobody can reach, so its absence has
+        # to be visible.
+        out += _unread(facts, "show isis spbm i-sid all", "fabric", "services", "advertised")
     if spbm and facts.isids:
         advertised = {r.isid for r in spbm if str(r.origin).lower() == "config"}
         for isid in facts.isids:
@@ -615,8 +665,13 @@ def health_device(facts: Facts) -> list[Finding]:
 
     # --- L3 ---------------------------------------------------------------------
     command = "show ip interface"
+    if not facts.ip_interfaces:
+        out += _unread(facts, command, "l3", device, "oper")
     for iface in facts.ip_interfaces:
-        if getattr(iface, "admin_enabled", None) and not getattr(iface, "oper_up", True):
+        # Direct attribute access, not `getattr(iface, "oper_up", True)`: that
+        # default made a wrong or renamed field read as a healthy interface,
+        # which is the shape of defect this module has already been bitten by.
+        if iface.admin_enabled and not iface.oper_up:
             out.append(
                 _f(
                     device,
