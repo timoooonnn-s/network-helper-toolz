@@ -24,6 +24,7 @@ from collections.abc import Mapping
 
 from nethelp.core.conventions import check_isid
 from nethelp.core.facts import Facts, index_by
+from nethelp.core.findings import not_checked
 from nethelp.core.model import Finding, Status
 
 NO_PARTNER = "00:00:00:00:00:00"
@@ -95,7 +96,7 @@ def _unread(facts: Facts, command: str, group: str, subject: str, check: str) ->
             subject,
             check,
             Status.SKIP,
-            f"not checked: {command} {why}",
+            not_checked(command, why),
             command,
         )
     ]
@@ -208,7 +209,7 @@ def health_device(facts: Facts) -> list[Finding]:
                 "adjacencies",
                 "all_up",
                 Status.SKIP,
-                f"not checked: {command} {facts.gaps[command]}",
+                not_checked(command, facts.gaps[command]),
                 command,
             )
         )
@@ -395,7 +396,7 @@ def health_device(facts: Facts) -> list[Finding]:
                 "ddm",
                 "monitoring",
                 Status.SKIP,
-                f"not checked: {command} {facts.gaps[command]}",
+                not_checked(command, facts.gaps[command]),
                 command,
             )
         )
@@ -553,7 +554,7 @@ def health_device(facts: Facts) -> list[Finding]:
                 "vIST",
                 "state",
                 Status.SKIP,
-                f"not checked: {command} {facts.gaps[command]}",
+                not_checked(command, facts.gaps[command]),
                 command,
             )
         )

@@ -20,6 +20,7 @@ from typing import Any
 
 from nethelp.core.conventions import check_isid as isid_verdict
 from nethelp.core.facts import Facts, group_by, index_by
+from nethelp.core.findings import not_checked
 from nethelp.core.model import Finding, Status
 from nethelp.tools.statecheck.expectation import DeviceExpect
 
@@ -105,7 +106,7 @@ def _skip(device: str, group: str, subject: str, check: str, command: str, why: 
         subject,
         check,
         Status.SKIP,
-        f"not checked: {command} {why}",
+        not_checked(command, why),
         command=command,
     )
 

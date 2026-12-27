@@ -48,3 +48,49 @@ def test_every_command_this_tool_sends_can_be_parsed_or_is_declared() -> None:
                 if ask.command not in UNPARSED:
                     undeclared.append(ask.command)
     assert not undeclared, f"sent but neither parsed nor declared in UNPARSED: {undeclared}"
+
+
+def test_every_command_this_tool_sends_is_read_by_something(factory, monkeypatch) -> None:
+    """A command that parses, and that nothing reads, is still thrown away.
+
+    The two tests above both passed for a whole day while
+    `show vlacp interface` was sent on every run with a `lacp` group, had a
+    working parser and no `UNPARSED` entry - and no `Facts` property, no check
+    and no snapshot group. It cost a round trip per device and produced
+    nothing. Parseability and consumption are different questions and this is
+    the second one.
+
+    `Facts` is the only route from a captured command to a check, so touching
+    every property of it is the same as asking "could anything read this".
+
+    Several capture sets, unioned, because one of those properties is a
+    fallback: `lldp_neighbors` reads `show lldp neighbor summary` only when the
+    detailed command gave nothing. On a switch where the detailed command works
+    the summary is never touched, and on the 8.10 box it is the only one there
+    is. Both are correct, so the question is whether *any* switch can reach the
+    command, not whether this one did. This test found that distinction itself.
+    """
+    from nethelp.core.facts import Facts
+
+    from .conftest import FABRIC4, LAB, SPARSE, read
+
+    asked = {ask.command for group in GROUPS.values() for ask in group}
+    seen: set[str] = set()
+    original = Facts.records
+
+    def spy(self: Facts, command: str) -> tuple[object, ...]:
+        seen.add(command)
+        return original(self, command)
+
+    monkeypatch.setattr(Facts, "records", spy)
+    for device in (FABRIC4[0], SPARSE, LAB[0]):
+        facts = read(device, factory)
+        for name in dir(Facts):
+            if isinstance(getattr(Facts, name, None), property):
+                getattr(facts, name)
+
+    unread = asked - seen - set(UNPARSED)
+    assert not unread, (
+        f"sent to every switch and read by nothing: {sorted(unread)}. "
+        f"Give it a `Facts` property and a check, or declare it in UNPARSED."
+    )

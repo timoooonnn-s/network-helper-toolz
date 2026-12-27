@@ -31,6 +31,7 @@ from __future__ import annotations
 from typing import Any
 
 from nethelp.core.facts import Facts
+from nethelp.core.findings import not_checked
 from nethelp.core.model import Finding, Status
 
 #: Below this many IS-IS adjacencies a node is a cut point for anything behind
@@ -92,11 +93,7 @@ def _skip(device: str, group: str, subject: str, check: str, why: str) -> Findin
 def _why(facts: Facts, command: str) -> str:
     """Why a command's facts are not here. `gaps` is filled by reading the
     fact, so the caller must have touched it before asking."""
-    return (
-        f"not checked: {command} {facts.gaps[command]}"
-        if facts.gaps.get(command)
-        else (f"not checked: {command} was not read")
-    )
+    return not_checked(command, facts.gaps.get(command) or "was not read")
 
 
 def preflight_device(
