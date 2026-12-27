@@ -112,13 +112,12 @@ SUPPORTED: frozenset[Platform] = frozenset({Platform.VOSS})
 #: Commands this tool sends and keeps, but cannot yet turn into findings,
 #: because no parser exists for them. They are reported as skips naming the
 #: raw file, never as passes. Remove an entry the moment a parser lands.
-UNPARSED: dict[str, str] = {
-    "show vlacp interface": (
-        "captured but not parsed: fabric-weft has no VLACP parser yet, and no "
-        "capture of this command exists in its fixtures. The raw output is in "
-        "this run's raw/ directory - that capture is what a parser needs."
-    ),
-}
+#:
+#: An entry here costs a SKIP on every run, and a SKIP forces INCOMPLETE - so a
+#: stale entry makes a complete run report as incomplete forever. `show vlacp
+#: interface` sat here after its parser landed and did exactly that.
+#: `test_unparsed_is_not_stale` fails on any entry that now has a parser.
+UNPARSED: dict[str, str] = {}
 
 
 class UnknownGroup(Exception):
