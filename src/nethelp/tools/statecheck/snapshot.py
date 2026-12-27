@@ -58,6 +58,14 @@ FACT_GROUPS: dict[str, str] = {
     "arp_entries": "arp_entries",
     "vrfs": "vrfs",
     "optics": "optics",
+    # DvR. The summary is one record per switch; the two member tables are the
+    # fabric's own statement of who is in the domain, which is exactly what a
+    # change to a DvR node can alter without anyone noticing - a node that
+    # stops being resolved by its peers goes on answering for its own ports.
+    "dvr_summary": "dvr_summary",
+    "dvr_members": "dvr_members",
+    "dvr_backbone_members": "dvr_backbone_members",
+    "vlacp_global": "vlacp_global",
     # Free space before and after an upgrade is the number the window turns on,
     # and `dir` is already collected for preflight.
     "flash": "flash",

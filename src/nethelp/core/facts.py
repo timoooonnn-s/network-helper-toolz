@@ -150,6 +150,45 @@ class Facts:
         return self.records("show vlacp interface")
 
     @property
+    def dvr_summary(self) -> Any | None:
+        """`show dvr` -> this switch's own DvR instance, or None.
+
+        None has two meanings here and the caller has to separate them. A
+        switch with no DvR instance prints one line saying so: the command was
+        read, the answer is "none", and `gaps` holds nothing. A switch whose
+        `show dvr` could not be read leaves a gap behind. "This is not a DvR
+        node" and "nobody asked it" are not the same statement.
+        """
+        return self.one("show dvr")
+
+    @property
+    def dvr_members(self) -> tuple[Any, ...]:
+        """`show dvr members` -> the members of this node's own DvR domain.
+
+        Every row repeats `declared_total`, the domain's own count, which is
+        the number to compare against - never `len(records)`. A node lists only
+        the members it has resolved, so a Controller that has paired with
+        nobody prints `1 out of 2` and names only itself.
+        """
+        return self.records("show dvr members")
+
+    @property
+    def dvr_backbone_members(self) -> tuple[Any, ...]:
+        """`show dvr backbone-members` -> the DvR nodes the backbone carries.
+
+        Each row is one node of some DvR domain reachable over the fabric, and
+        every row repeats the two footers: how many of its own area this node
+        has resolved, and how many it believes there are. The row count is not
+        the membership.
+        """
+        return self.records("show dvr backbone-members")
+
+    @property
+    def vlacp_global(self) -> Any | None:
+        """`show vlacp` -> the switch-wide VLACP settings, or None."""
+        return self.one("show vlacp")
+
+    @property
     def port_errors(self) -> tuple[Any, ...]:
         """`show interfaces gigabitEthernet error` -> one record per port."""
         return self.records("show interfaces gigabitEthernet error")

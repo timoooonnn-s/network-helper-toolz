@@ -133,51 +133,58 @@ look exactly like something you broke, an hour into troubleshooting.
 $ nh health -i examples/docs-inventory.yaml --offline examples/offline --site dc1 --no-log
 
 nh health · pre-change health
-2026-12-27T22:13:34+00:00 · 5 switch(es) · 25 check(s) · 6 pass · 7 warn · 12 skip
+2026-12-27T22:35:04+00:00 · 5 switch(es) · 31 check(s) · 6 pass · 7 warn · 18 skip
 
-WARN  dc1-core-1  (0 failed, 3 warned, 1 passed of 5)
+WARN  dc1-core-1  (0 failed, 3 warned, 1 passed of 6)
     WARN  isid    numbering convention  4 I-SID(s) do not follow the 7-digit prefix+VLAN scheme: 20040, 20060, 30100, 40000. Reported, not corrected.
     WARN  ports   1/8 oper              1/8 is admin-up and down, and it is bound to a service or an MLT
     WARN  ports   1/9 oper              1/9 is admin-up and down, and it is bound to a service or an MLT
+    SKIP  lacp    vlacp global enabled  not checked: show vlacp no capture of it in this capture set
     SKIP  optics  ddm monitoring        not checked: show pluggable-optical-modules config no capture of it in this capture set
 
-WARN  dc1-core-2  (0 failed, 1 warned, 1 passed of 3)
-    WARN  isid    numbering convention  4 I-SID(s) do not follow the 7-digit prefix+VLAN scheme: 20040, 20060, 30100, 40000. Reported, not corrected.
-    SKIP  optics  ddm monitoring        not checked: show pluggable-optical-modules config no capture of it in this capture set
-
-WARN  dc1-core-3  (0 failed, 2 warned, 1 passed of 4)
+WARN  dc1-core-3  (0 failed, 2 warned, 1 passed of 5)
     WARN  isid    numbering convention  3 I-SID(s) do not follow the 7-digit prefix+VLAN scheme: 20010, 20020, 20030. Reported, not corrected.
     WARN  mlt     MLT 20 members        MLT 20 (uplink-fe01-fe02) has no members - configured but carrying nothing
+    SKIP  lacp    vlacp global enabled  not checked: show vlacp no capture of it in this capture set
     SKIP  optics  ddm monitoring        not checked: show pluggable-optical-modules config no capture of it in this capture set
 
-WARN  dc1-core-4  (0 failed, 1 warned, 1 passed of 3)
+WARN  dc1-core-2  (0 failed, 1 warned, 1 passed of 4)
+    WARN  isid    numbering convention  4 I-SID(s) do not follow the 7-digit prefix+VLAN scheme: 20040, 20060, 30100, 40000. Reported, not corrected.
+    SKIP  lacp    vlacp global enabled  not checked: show vlacp no capture of it in this capture set
+    SKIP  optics  ddm monitoring        not checked: show pluggable-optical-modules config no capture of it in this capture set
+
+WARN  dc1-core-4  (0 failed, 1 warned, 1 passed of 4)
     WARN  isid    numbering convention  3 I-SID(s) do not follow the 7-digit prefix+VLAN scheme: 20010, 20020, 20030. Reported, not corrected.
+    SKIP  lacp    vlacp global enabled  not checked: show vlacp no capture of it in this capture set
     SKIP  optics  ddm monitoring        not checked: show pluggable-optical-modules config no capture of it in this capture set
 
 SKIPPED - these checks could not run, so they proved nothing
+    dc1-edge-9  dvr  instance state  not checked: show dvr no capture of it in this capture set
     dc1-edge-9  isid  numbering convention  not checked: show i-sid no capture of it in this capture set
     dc1-edge-9  isis  adjacencies all_up  not checked: show isis adjacencies no capture of it in this capture set
     dc1-edge-9  l3  interfaces oper  not checked: show ip interface no capture of it in this capture set
     dc1-edge-9  lacp  interfaces partner  not checked: show lacp interface no capture of it in this capture set
+    dc1-edge-9  lacp  vlacp global enabled  not checked: show vlacp no capture of it in this capture set
     dc1-edge-9  mlt  all MLTs members  not checked: the members of MLT 1, 35, 38, 196, 197, 198, 199, 200 cannot be judged without show interfaces gigabitEthernet state (no capture of it in this capture set)
     dc1-edge-9  optics  ddm monitoring  not checked: show pluggable-optical-modules config no capture of it in this capture set
     dc1-edge-9  ports  interfaces oper  not checked: show interfaces gigabitEthernet state no capture of it in this capture set
     dc1-edge-9  system  software commit  not checked: show software no capture of it in this capture set
 
-RESULT: INCOMPLETE - nothing contradicted the expectation, but 12 check(s) could not run, so they prove nothing
+RESULT: INCOMPLETE - nothing contradicted the expectation, but 18 check(s) could not run, so they prove nothing
         Fix the gaps, or accept them deliberately with --allow-skips.
 ```
 
 Read that from the bottom. The verdict is `INCOMPLETE`, not `WARN` or `PASS`,
-because twelve checks **could not run**. Nothing contradicted the expectation,
+because eighteen checks **could not run**. Nothing contradicted the expectation,
 and the exit code refuses to call that health.
 
 `dc1-edge-9` is the point of this example. It is a real production switch with
-only six commands in its capture set, and the sweep says so eight times over
+only six commands in its capture set, and the sweep says so ten times over
 rather than once: no software state, no IS-IS, no LACP, no port table, no
-I-SIDs, no L3, no optics - and the members of its eight MLTs cannot be judged
-without the port table, so they are named and left unjudged. The switch is not
-reported as healthy, because nobody established that it is.
+I-SIDs, no L3, no optics, no DvR state, no global VLACP setting - and the
+members of its eight MLTs cannot be judged without the port table, so they are
+named and left unjudged. The switch is not reported as healthy, because nobody
+established that it is.
 
 Note the MLT line in particular. Seven of those eight MLTs are SMLT, carrying
 services dual-homed to a peer. A sweep that cannot read the port table cannot
@@ -186,9 +193,9 @@ job. The one thing it *could* read on that switch - its vIST, which is up -
 does not appear here, because passes are hidden unless you ask for them:
 `-v` shows them.
 
-The four `optics` skips on the core switches are the release-spread case in
-miniature: those captures predate the DDM command, so the sweep reports that it
-could not look rather than that there is nothing to see.
+The `optics` and `vlacp global` skips on the core switches are the
+release-spread case in miniature: those captures predate both commands, so the
+sweep reports that it could not look rather than that there is nothing to see.
 
 The `isid numbering convention` warnings are the tool reporting a local
 convention it cannot be sure about. It never "corrects" an I-SID to match its
@@ -197,7 +204,7 @@ than mentioning it.
 
 | Flag | Does |
 |---|---|
-| `--groups LIST` | only some check groups, comma-separated. Default is all ten: `system, ports, lacp, mlt, lldp, isis, isid, l3, fabric, optics` |
+| `--groups LIST` | only some check groups, comma-separated. Default is all eleven: `system, ports, lacp, mlt, lldp, isis, isid, l3, fabric, optics, dvr` |
 | `--with EXTRAS` | extra, expensive reads: `macs`, `fib`, `routes`. The MAC table alone is 1.6 MB on a busy leaf, so they are opt-in |
 | `--allow-skips` | accept the gaps deliberately |
 
@@ -210,16 +217,18 @@ $ nh health -i examples/docs-inventory.yaml --offline examples/offline --site dc
 
 ...
 SKIPPED - these checks could not run, so they proved nothing
+    dc1-edge-9  dvr  instance state  not checked: show dvr no capture of it in this capture set
     dc1-edge-9  isid  numbering convention  not checked: show i-sid no capture of it in this capture set
     dc1-edge-9  isis  adjacencies all_up  not checked: show isis adjacencies no capture of it in this capture set
     dc1-edge-9  l3  interfaces oper  not checked: show ip interface no capture of it in this capture set
     dc1-edge-9  lacp  interfaces partner  not checked: show lacp interface no capture of it in this capture set
+    dc1-edge-9  lacp  vlacp global enabled  not checked: show vlacp no capture of it in this capture set
     dc1-edge-9  mlt  all MLTs members  not checked: the members of MLT 1, 35, 38, 196, 197, 198, 199, 200 cannot be judged without show interfaces gigabitEthernet state (no capture of it in this capture set)
     dc1-edge-9  optics  ddm monitoring  not checked: show pluggable-optical-modules config no capture of it in this capture set
     dc1-edge-9  ports  interfaces oper  not checked: show interfaces gigabitEthernet state no capture of it in this capture set
     dc1-edge-9  system  software commit  not checked: show software no capture of it in this capture set
 
-RESULT: PASS - 25 check(s) on 5 switch(es), 12 not checked and accepted (--allow-skips)
+RESULT: PASS - 31 check(s) on 5 switch(es), 18 not checked and accepted (--allow-skips)
 ```
 
 It is on `nh health`, `nh preflight` and `nh verify`, because all three can skip

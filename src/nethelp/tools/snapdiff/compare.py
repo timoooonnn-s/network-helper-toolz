@@ -33,6 +33,11 @@ KEYS: dict[str, tuple[str, ...]] = {
     "port_errors": ("port",),
     "lacp_ports": ("port",),
     "vlacp_ports": ("port",),
+    # Both DvR member tables are keyed by the node they describe. A row
+    # appearing or disappearing is the change worth seeing: it means a peer
+    # started or stopped being resolved.
+    "dvr_members": ("system_name",),
+    "dvr_backbone_members": ("system_name",),
     "lacp_aggregators": ("mlt_id",),
     "lldp_neighbors": ("local_port", "port_id"),
     "isis_adjacencies": ("interface",),
@@ -51,7 +56,9 @@ KEYS: dict[str, tuple[str, ...]] = {
 }
 
 #: Groups the snapshot stores as one record rather than a list.
-SINGLE: frozenset[str] = frozenset({"sys_info", "software", "virtual_ist", "optics", "flash"})
+SINGLE: frozenset[str] = frozenset(
+    {"sys_info", "software", "virtual_ist", "optics", "flash", "dvr_summary", "vlacp_global"}
+)
 
 #: Fields that differ on every read because they are clocks or counters. They
 #: are not drift, and reporting them would bury what is.

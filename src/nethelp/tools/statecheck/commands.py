@@ -46,6 +46,11 @@ GROUPS: dict[str, tuple[Ask, ...]] = {
         # landed `VlacpInterface`; before that this was captured and reported
         # as unparsed, and the note saying so outlived the parser by a day.
         Ask("show vlacp interface", "lacp", absent_ok=True),
+        # The global switch. A port carrying `vlacp enable` while this is off
+        # is configured and inert, and the per-port table reports it exactly as
+        # it reports a port whose partner has gone silent. Without this command
+        # the two cannot be told apart, and they call for opposite actions.
+        Ask("show vlacp", "lacp", absent_ok=True),
     ),
     "mlt": (
         Ask("show mlt", "mlt"),
@@ -83,6 +88,22 @@ GROUPS: dict[str, tuple[Ask, ...]] = {
     # is from the Digital Twin, which has no optics fitted: the headers are
     # known and the row shape is not. See docs/captures-wanted.md.
     "optics": (Ask("show pluggable-optical-modules config", "optics", absent_ok=True),),
+    # DvR. `show dvr` answers on every switch - with `There is no DVR instance.`
+    # on the many that have none - so it is the cheapest way to learn whether
+    # any of the rest means anything here. The domain's own tables
+    # (`interfaces`, `host-entries`, `members`) are not asked for by default:
+    # they are per-host and belong to `nh where`, not to a health sweep.
+    "dvr": (
+        Ask("show dvr", "dvr", absent_ok=True),
+        # The domain's own membership count, and the authority on it. The
+        # backbone table counts this node's AREA and the two disagree: on the
+        # dvr4 captures `backbone-members` reports Home 1 of 1 while
+        # `show dvr members` on the same node reports 1 out of 2. Judging
+        # membership by the area count alone passes a node that has resolved
+        # half its domain.
+        Ask("show dvr members", "dvr", absent_ok=True),
+        Ask("show dvr backbone-members", "dvr", absent_ok=True),
+    ),
 }
 
 #: Groups a run asks for when it is not told. Everything but the two expensive
@@ -100,6 +121,7 @@ DEFAULT_GROUPS: tuple[str, ...] = (
     "l3",
     "fabric",
     "optics",
+    "dvr",
 )
 
 #: Asked only when something needs them. `show i-sid mac-address-entry` is 3278

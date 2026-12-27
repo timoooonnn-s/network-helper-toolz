@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import shutil
+from pathlib import Path
+
+from nethelp.core.facts import Facts
 from nethelp.core.model import Status
+from nethelp.core.runners import RunnerFactory
 from nethelp.tools.statecheck.health import health_device, health_fabric
 
-from .conftest import LAB, read
+from .conftest import CAPTURES, FABRIC4, LAB, read
 
 
 def by_check(findings, group: str, check: str):
@@ -281,3 +286,124 @@ def test_optics_that_could_not_be_read_is_a_skip_not_a_silence(fe01):
     assert fe01.optics is None
     (finding,) = by_check(health_device(fe01), "optics", "monitoring")
     assert finding.status is Status.SKIP
+
+
+# --- DvR -------------------------------------------------------------------
+
+
+def test_a_dvr_controller_reports_its_role_and_domain(dvr4: Facts) -> None:
+    out = health_device(dvr4)
+    state = [f for f in out if f.group == "dvr" and f.check == "state"]
+    assert len(state) == 1
+    assert state[0].status is Status.PASS
+    assert "Controller" in state[0].detail
+    assert "domain 1" in state[0].detail
+
+
+def test_a_node_that_resolved_half_its_domain_fails(dvr4: Facts) -> None:
+    """The real state of both dvr4 Controllers, and the reason this check exists.
+
+    Each prints `1 out of 2` in `show dvr members`: the domain declares two
+    members and this node has paired with neither of the others. It goes on
+    answering host queries for its own ports and sounds no less certain, which
+    is what makes it worth failing over rather than warning about.
+    """
+    out = health_device(dvr4)
+    resolved = [f for f in out if f.group == "dvr" and f.subject == "domain"]
+    assert len(resolved) == 1
+    assert resolved[0].status is Status.FAIL
+    assert "1 of the 2" in resolved[0].detail
+    assert resolved[0].command == "show dvr members"
+
+
+def test_the_area_count_does_not_stand_in_for_the_domain_count(dvr4: Facts) -> None:
+    """Both are reported, because on these captures they disagree.
+
+    `show dvr backbone-members` says Home 1 of 1 - this node has resolved its
+    whole area - while `show dvr members` says 1 out of 2. Judging membership by
+    the area count alone passes a node that has resolved half its domain, which
+    is exactly what the first version of this check did.
+    """
+    out = health_device(dvr4)
+    backbone = [f for f in out if f.group == "dvr" and f.subject == "backbone"]
+    domain = [f for f in out if f.group == "dvr" and f.subject == "domain"]
+    assert len(backbone) == 1
+    assert backbone[0].status is Status.PASS
+    assert domain[0].status is Status.FAIL
+
+
+def test_a_switch_with_no_dvr_instance_says_nothing_about_dvr(fe01: Facts) -> None:
+    """`There is no DVR instance.` is an answer, so it produces no finding.
+
+    Not a PASS - "not a DvR node" on every switch of a sweep is noise - and not
+    a SKIP, which would claim nobody asked. The switch was asked and answered.
+    """
+    out = health_device(fe01)
+    assert [f for f in out if f.group == "dvr"] == []
+
+
+def test_an_unreadable_dvr_command_is_a_skip_and_not_silence(sparse: Facts) -> None:
+    """The 8.10 box has no `show dvr` in its capture set at all."""
+    out = health_device(sparse)
+    skips = [f for f in out if f.group == "dvr"]
+    assert skips
+    assert all(f.status is Status.SKIP for f in skips)
+    assert any("show dvr" in f.detail for f in skips)
+
+
+# --- VLACP, globally off -----------------------------------------------------
+
+
+def test_ports_configured_while_vlacp_is_globally_off_are_reported_once(
+    factory: RunnerFactory, tmp_path: Path
+) -> None:
+    """The trap: `vlacp enable` on a port while the switch-wide switch is off.
+
+    `show vlacp interface` prints such a port `true/false`, character for
+    character what it prints for a port whose partner has gone silent. One is a
+    cable to go and look at; the other is one missing global command. Reported
+    once, against the global setting, instead of once per port with a reason
+    that is not true.
+    """
+    capture = tmp_path / FABRIC4[0]
+    shutil.copytree(CAPTURES / FABRIC4[0], capture)
+    (capture / "show_vlacp.txt").write_text(
+        (capture / "show_vlacp.txt").read_text().replace("Vlacp: enable", "Vlacp: disable")
+    )
+    facts = read(FABRIC4[0], RunnerFactory("offline", capture_root=tmp_path))
+    out = health_device(facts)
+
+    globals_ = [f for f in out if f.subject == "vlacp global"]
+    assert len(globals_) == 1
+    assert globals_[0].status is Status.FAIL
+    assert "1/1" in globals_[0].detail
+    assert "disabled for the switch" in globals_[0].detail
+    # ... and the per-port reading, whose stated reason would be wrong, is gone.
+    assert [f for f in out if f.check == "vlacp"] == []
+
+
+def test_with_vlacp_on_globally_the_per_port_check_still_fires(
+    factory: RunnerFactory, tmp_path: Path
+) -> None:
+    """The mirror case: the guard must not switch the per-port rule off.
+
+    Same port in the same state - `true/false/DOWN` - but VLACP is on for the
+    switch, so this time the far end really is not answering and the per-port
+    FAIL is the right finding. If the global guard were wrong, this is the
+    report that would go quiet.
+    """
+    capture = tmp_path / FABRIC4[0]
+    shutil.copytree(CAPTURES / FABRIC4[0], capture)
+    per_port = capture / "show_vlacp_interface.txt"
+    per_port.write_text(
+        per_port.read_text().replace("1/1   true    true    UP", "1/1   true    false   DOWN", 1)
+    )
+    facts = read(FABRIC4[0], RunnerFactory("offline", capture_root=tmp_path))
+    out = health_device(facts)
+
+    assert [f for f in out if f.subject == "vlacp global"] == []
+    port_findings = [f for f in out if f.check == "vlacp"]
+    assert len(port_findings) == 1
+    assert port_findings[0].status is Status.FAIL
+    assert port_findings[0].subject == "1/1"
+    assert "far end is not answering" in port_findings[0].detail

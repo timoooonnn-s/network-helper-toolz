@@ -277,8 +277,47 @@ def health_device(facts: Facts) -> list[Finding]:
     # middle has gone. Nothing else on this platform detects it.
     #
     # A port with VLACP disabled is not a finding. Most ports are.
+    #
+    # The global switch is read FIRST, because it changes what a per-port
+    # reading means. VLACP has two switches, and a port carrying `vlacp enable`
+    # while the global one is off runs no keepalive at all: `show vlacp
+    # interface` prints it `true/false`, which is character for character what
+    # it prints for a port whose partner has gone silent. The per-port table
+    # cannot tell those apart. One is a cable or a far end to go and look at,
+    # the other is one missing global command - so reporting the second as the
+    # first sends somebody to the wrong building.
+    vlacp_global = facts.vlacp_global
+    globally_off = vlacp_global is not None and not vlacp_global.enabled
+    configured = [vp.port for vp in facts.vlacp_ports if vp.admin_enabled]
+    if globally_off and configured:
+        out.append(
+            _f(
+                device,
+                "lacp",
+                "vlacp global",
+                "enabled",
+                Status.FAIL,
+                f"{len(configured)} port(s) carry 'vlacp enable' while VLACP is disabled "
+                f"for the switch: {', '.join(configured)}. They run no keepalive and detect "
+                "nothing, and the per-port table reports them exactly as it reports a port "
+                "whose partner has gone silent",
+                "show vlacp",
+                "enabled",
+                "disabled",
+            )
+        )
+    elif globally_off:
+        out.append(
+            _ok(device, "lacp", "vlacp global", "enabled", "VLACP is off and unused", "show vlacp")
+        )
+    out += _unread(facts, "show vlacp", "lacp", "vlacp global", "enabled")
+
     command = "show vlacp interface"
     for vp in facts.vlacp_ports:
+        # Said once above, against the global setting, rather than once per port
+        # with a reason that is not true.
+        if globally_off:
+            break
         if vp.enabled_but_down:
             out.append(
                 _f(
@@ -685,6 +724,163 @@ def health_device(facts: Facts) -> list[Finding]:
                     command,
                     "up",
                     "down",
+                )
+            )
+
+    # --- DvR ---------------------------------------------------------------------
+    # Most switches in this estate are not DvR nodes, and `show dvr` says so in
+    # one line. That is an answer, so it produces no finding at all: a PASS
+    # reading "not a DvR node" on every switch of a sweep is noise, and a SKIP
+    # would be a lie - the switch was asked and it answered.
+    #
+    # A gap is different, and `_unread` covers it: a release without the command,
+    # or a refused read, leaves the DvR state of that switch unknown.
+    command = "show dvr"
+    dvr = facts.dvr_summary
+    if dvr is None:
+        out += _unread(facts, command, "dvr", "instance", "state")
+    elif dvr.up is False:
+        out.append(
+            _f(
+                device,
+                "dvr",
+                "instance",
+                "state",
+                Status.FAIL,
+                f"the DvR instance is down - this node is a {dvr.role or 'member'} of domain "
+                f"{dvr.domain_id}, and while it is down the domain's hosts are not being "
+                "served from here",
+                command,
+                "up",
+                dvr.operational_state or "down",
+            )
+        )
+    elif dvr.up is None:
+        # The instance exists and the switch printed no operational state. Not
+        # down - unknown, which is a skip and not a pass.
+        out.append(
+            _f(
+                device,
+                "dvr",
+                "instance",
+                "state",
+                Status.SKIP,
+                not_checked(command, "printed a DvR instance and no operational state for it"),
+                command,
+            )
+        )
+    else:
+        out.append(
+            _ok(
+                device,
+                "dvr",
+                "instance",
+                "state",
+                f"DvR {dvr.role or 'member'} in domain {dvr.domain_id}, up",
+                command,
+            )
+        )
+
+    # How much of its own DOMAIN this node has actually resolved, which is the
+    # question "can I trust what it says about DvR hosts". Every row repeats
+    # the footer, so the first row carries the answer; the row count does not,
+    # which is the trap. A node that has resolved part of its domain still
+    # answers host queries - for the part it can see - and sounds exactly as
+    # certain about the rest.
+    command = "show dvr members"
+    domain = facts.dvr_members
+    if dvr is not None and not domain:
+        out += _unread(facts, command, "dvr", "domain", "resolved")
+    elif domain:
+        resolved, total = domain[0].resolved_here, domain[0].declared_total
+        if resolved is not None and total is not None and resolved != total:
+            out.append(
+                _f(
+                    device,
+                    "dvr",
+                    "domain",
+                    "resolved",
+                    Status.FAIL,
+                    f"this node has resolved {resolved} of the {total} member(s) its DvR domain "
+                    "declares - it has not paired with the rest, so anything it reports about "
+                    "DvR hosts or routes covers only its own ports",
+                    command,
+                    f"{total} resolved",
+                    f"{resolved} resolved",
+                )
+            )
+        elif resolved is None or total is None:
+            out.append(
+                _f(
+                    device,
+                    "dvr",
+                    "domain",
+                    "resolved",
+                    Status.SKIP,
+                    not_checked(command, "listed DvR members and no count to judge them by"),
+                    command,
+                )
+            )
+        else:
+            out.append(
+                _ok(
+                    device,
+                    "dvr",
+                    "domain",
+                    "resolved",
+                    f"all {total} member(s) of this DvR domain are resolved",
+                    command,
+                )
+            )
+
+    # The same question asked of the backbone, which counts this node's AREA and
+    # not its domain. The two genuinely differ - a node can have resolved its
+    # whole area and still be missing a domain member - so this is reported
+    # beside the domain count rather than instead of it.
+    command = "show dvr backbone-members"
+    members = facts.dvr_backbone_members
+    if dvr is not None and not members:
+        out += _unread(facts, command, "dvr", "backbone", "resolved")
+    elif members:
+        first = members[0]
+        resolved, total = first.home_resolved, first.home_total
+        if resolved is not None and total is not None and resolved != total:
+            out.append(
+                _f(
+                    device,
+                    "dvr",
+                    "backbone",
+                    "resolved",
+                    Status.FAIL,
+                    f"this node has resolved {resolved} of the {total} DvR node(s) its own area "
+                    "advertises - anything it reports about DvR hosts or routes covers only the "
+                    "part of the domain it can see",
+                    command,
+                    f"{total} resolved",
+                    f"{resolved} resolved",
+                )
+            )
+        elif resolved is None or total is None:
+            out.append(
+                _f(
+                    device,
+                    "dvr",
+                    "backbone",
+                    "resolved",
+                    Status.SKIP,
+                    not_checked(command, "listed DvR members and no Home count to judge them by"),
+                    command,
+                )
+            )
+        else:
+            out.append(
+                _ok(
+                    device,
+                    "dvr",
+                    "backbone",
+                    "resolved",
+                    f"all {total} DvR node(s) of this area are resolved",
+                    command,
                 )
             )
     return out

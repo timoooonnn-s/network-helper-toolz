@@ -25,6 +25,10 @@ SPARSE = "prod-vsp7254-voss8.10"
 #: `show pluggable-optical-modules config`, which is why the checks that read
 #: those three are tested against these and not the lab6 four.
 FABRIC4 = [f"fe-9.4-dojo-fabric4-fe-0{i}" for i in (1, 2)]
+#: The dojo dvr4 pair: two real DvR Controllers, and the only capture sets here
+#: that carry any `show dvr` output at all. Both have resolved only themselves -
+#: `1 out of 2` - which is the state the DvR checks exist to catch.
+DVR4 = [f"fe-9.4-dojo-dvr4-fe-0{i}" for i in (1, 2)]
 
 
 @pytest.fixture(scope="session")
@@ -71,6 +75,13 @@ def sparse(factory: RunnerFactory) -> Facts:
 def fabric4(factory: RunnerFactory) -> Facts:
     """fe-01 of the dojo fabric4 lab: VLACP on 1/1, error counters, DDM config."""
     return read(FABRIC4[0], factory)
+
+
+@pytest.fixture(scope="session")
+def dvr4(factory: RunnerFactory) -> Facts:
+    """fe-01 of the dojo dvr4 lab: a DvR Controller, up, in a domain of two it
+    has resolved one of."""
+    return read(DVR4[0], factory)
 
 
 @pytest.fixture
