@@ -108,6 +108,7 @@ def test_a_cidr_is_a_sweep_even_when_forward_is_forced():
     # Resolving a prefix as a name is meaningless; the useful question about a
     # subnet is which addresses answer.
     queries = build_queries(args(items=["10.7.35.0/30"], forward=True))
+    assert len(queries) == 2, "an empty list would satisfy the all() below"
     assert all(q.direction is Direction.REVERSE for q in queries)
 
 

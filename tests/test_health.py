@@ -84,6 +84,10 @@ def test_a_service_nobody_else_discovered_is_flagged(factory):
     # fe-03's VLAN-10 service is not in fe-01/fe-02's world at all.
     facts[LAB[0]] = read(LAB[2], factory)
     out = [f for f in health_fabric(facts) if f.check == "reaches_fabric"]
+    # `all(...)` alone passed if the rule stopped firing altogether, which is
+    # the failure this test is named for. Say that something was flagged, and
+    # which service.
+    assert out, "fe-03's service is in nobody else's database and nothing was flagged"
     assert all(f.status is Status.FAIL for f in out)
 
 

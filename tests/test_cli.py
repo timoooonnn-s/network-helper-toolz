@@ -526,3 +526,51 @@ def test_a_skip_accepted_on_purpose_does_not_read_as_an_unqualified_pass() -> No
     text = report.terminal(result)
     assert "--allow-skips" in text, "an accepted gap must still be named as accepted"
     assert "not checked" in text
+
+
+# --- parse warnings, which are harvested last for a reason -------------------
+
+
+def test_a_short_parse_in_a_cross_device_table_still_reaches_the_report(tmp_path, capsys):
+    """`show isis spbm nick-name` is read by `health_fabric` and nothing else.
+
+    `Facts.records()` parses on first access and records its warning there, so
+    the harvest has to happen after *every* check. It used to run right after
+    the per-device checks, which meant a short parse of any table only a
+    cross-device rule reads was collected into a list nobody looked at again.
+    Verified both ways before this test was written: 0 notes before, 1 after.
+
+    A short parse is not fatal - the rows that did parse are still true - but a
+    table missing three rows and a switch missing three rows look identical to
+    every check downstream, which is the whole reason this channel exists.
+    """
+    from .conftest import FABRIC4
+
+    # Two devices, because the rule that reads this table is the duplicate
+    # nickname check and it needs a second switch to compare against. With one
+    # device nothing parses the table at all, and no warning exists to lose.
+    captures = tmp_path / "captures"
+    captures.mkdir()
+    for device in FABRIC4:
+        dst = captures / device
+        dst.mkdir()
+        for f in (CAPTURES / device).iterdir():
+            (dst / f.name).write_text(f.read_text(encoding="utf-8"), encoding="utf-8")
+
+    nicknames = captures / FABRIC4[0] / "show_isis_spbm_nick-name.txt"
+    lines = nicknames.read_text(encoding="utf-8").split("\n")
+    at = next(n for n, line in enumerate(lines) if line.startswith("0c29.e92f"))
+    lines.insert(at, "this-is-not-an-lsp-id")
+    nicknames.write_text("\n".join(lines), encoding="utf-8")
+
+    inventory = tmp_path / "inv.yaml"
+    inventory.write_text(
+        "devices:\n"
+        + "".join(f"  {d}: {{hostname: 10.0.0.1, platform: voss, site: lab}}\n" for d in FABRIC4),
+        encoding="utf-8",
+    )
+
+    nh("health", "-i", str(inventory), "--offline", str(captures), "--no-log", "-v")
+    out = capsys.readouterr().out
+    assert "not understood by the parser" in out
+    assert "show isis spbm nick-name" in out

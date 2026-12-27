@@ -349,6 +349,7 @@ def test_a_command_that_was_not_captured_produces_no_unparsed_skip(fe01, monkeyp
 
 def test_every_finding_names_the_command_it_came_from(fe01):
     out = run(fe01, {"ports": {"1/1": {"oper": "up"}}, "isis": {"all_up": True}})
+    assert len(out) == 2, "an empty result would satisfy the all() below"
     assert all(f.command for f in out)
 
 
