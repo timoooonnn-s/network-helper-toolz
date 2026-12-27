@@ -112,3 +112,65 @@ def test_a_pending_software_commit_is_a_failure(factory):
     out = [f for f in health_device(facts) if f.check == "commit"]
     assert out and out[0].status is Status.FAIL
     assert "revert to the previous release" in out[0].detail
+
+
+# --- the vIST, which could not report anything until the field name was fixed -
+
+
+def test_a_real_vist_is_read_rather_than_passed_over(sparse):
+    """The 8.10 leaf prints `IST STATUS up`; the sweep has to say so.
+
+    This is the regression test for a field name. `health_device` asked
+    `VirtualIst` for `oper_up`, a field it has never had, so the read returned
+    None on every switch and *neither* branch fired - a split pair produced no
+    finding at all. The only vIST tests in this suite ran against fe-01, which
+    has no vIST, so they exercised the `None` path and nothing else.
+    """
+    (finding,) = by_check(health_device(sparse), "mlt", "state")
+    assert finding.status is Status.PASS
+    assert "10.41.8.10" in finding.detail, "name the peer: it is what an engineer looks up next"
+
+
+def test_a_down_vist_is_a_failure(sparse, monkeypatch):
+    """The branch that matters, forced: the lab has no split pair to capture."""
+    vist = sparse.virtual_ist
+    assert vist is not None and vist.up, "fixture no longer has an up vIST"
+    monkeypatch.setattr(type(sparse), "virtual_ist", property(lambda self: _down(vist)))
+    (finding,) = by_check(health_device(sparse), "mlt", "state")
+    assert finding.status is Status.FAIL
+    assert "pair is split" in finding.detail
+
+
+def _down(vist):
+    import dataclasses
+
+    return dataclasses.replace(vist, up=False, state="Down")
+
+
+def test_an_mlt_is_not_called_healthy_when_the_port_table_is_missing(sparse):
+    """Eight MLTs, seven of them SMLT, and no `show interfaces ... state`.
+
+    The member test used `getattr(states.get(m), "oper_up", True)`, so a member
+    with no row defaulted to *up* and every MLT on this switch read as healthy
+    in silence. A skip is the honest answer.
+    """
+    out = by_check(health_device(sparse), "mlt", "members")
+    assert out, "eight MLTs in the capture and nothing said about any of them"
+    assert all(f.status is Status.SKIP for f in out)
+    assert all("show interfaces gigabitEthernet state" in f.detail for f in out)
+
+
+def test_a_member_missing_from_the_port_table_is_unknown_not_up(fe01, monkeypatch):
+    """One absent row must not read as a healthy member.
+
+    The whole table going missing is the obvious case; one row going missing is
+    the one that used to pass silently, because `getattr(None, "oper_up", True)`
+    answers `True`.
+    """
+    members = [m for mlt in fe01.mlts for m in (mlt.members or ())]
+    known = {r.port for r in fe01.port_states}
+    missing = next(m for m in members if m in known)
+    trimmed = tuple(r for r in fe01.port_states if r.port != missing)
+    monkeypatch.setattr(type(fe01), "port_states", property(lambda self: trimmed))
+    out = [f for f in health_device(fe01) if f.status is Status.SKIP and missing in f.detail]
+    assert out, f"{missing} vanished from the port table and no MLT rule noticed"

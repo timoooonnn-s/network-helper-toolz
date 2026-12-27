@@ -349,6 +349,13 @@ def mlt_oper(mlt: Any, port_states: dict[str, Any]) -> tuple[bool | None, str]:
     which rule it used, because the two are not the same guarantee.
     """
     if getattr(mlt, "lacp_enabled", False):
+        if mlt.lacp_oper_up is None:
+            # Returning (None, "LACP operational state") here reached `_skip`,
+            # which renders "not checked: {command} {why}" - so the report said
+            # "not checked: show mlt LACP operational state". The second half of
+            # this tuple is a reason on the skip path and a label on the pass
+            # path; it has to read as a reason.
+            return None, "has LACP enabled but printed no operational state for it"
         return mlt.lacp_oper_up, "LACP operational state"
     members = getattr(mlt, "members", ()) or ()
     if not members:
@@ -473,6 +480,13 @@ def check_vist(expect: DeviceExpect, facts: Facts) -> list[Finding]:
     actual = facts.virtual_ist
     if want.absent:
         if actual is None:
+            # Rule 1 of this module: an assertion that could not be evaluated is
+            # a SKIP, never a PASS. A refused or unreadable `show virtual-ist`
+            # also returns None, and asserting absence on no answer proved
+            # nothing - this branch used to call it a pass.
+            why = facts.gaps.get(command)
+            if why:
+                return [_skip(expect.name, "mlt", "vIST", "absent", command, why)]
             return [
                 _mk(
                     expect.name,
@@ -518,18 +532,16 @@ def check_vist(expect: DeviceExpect, facts: Facts) -> list[Finding]:
         ]
     out: list[Finding] = []
     if want.state is not None:
-        got = getattr(actual, "oper_up", None)
-        if got is None:
-            out.append(_skip(expect.name, "mlt", "vIST", "state", command, "printed no state"))
-        else:
-            out.append(
-                _compare(
-                    expect.name, "mlt", "vIST", "state", want.state, got, command, as_state=True
-                )
+        # `VirtualIst.up` is the IST STATUS column. This asked for `oper_up`,
+        # which the record has never had, so every run skipped with "printed no
+        # state" about a switch that printed `IST STATUS up` plainly.
+        out.append(
+            _compare(
+                expect.name, "mlt", "vIST", "state", want.state, actual.up, command, as_state=True
             )
+        )
     if want.peer is not None:
-        got_peer = getattr(actual, "peer_ip", None) or getattr(actual, "ip_address", None)
-        out.append(_compare(expect.name, "mlt", "vIST", "peer", want.peer, got_peer, command))
+        out.append(_compare(expect.name, "mlt", "vIST", "peer", want.peer, actual.peer_ip, command))
     return out
 
 

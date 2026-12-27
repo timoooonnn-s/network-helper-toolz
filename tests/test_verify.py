@@ -123,6 +123,41 @@ def test_asserting_a_vist_fails_when_there_is_none(fe01):
     assert finding.status is Status.FAIL
 
 
+def test_asserting_no_vist_skips_when_the_command_could_not_be_read(fe01, monkeypatch):
+    """Absence and no-answer are the same `None` here, and they are not the same thing.
+
+    Rule 1 of the module under test: an assertion that could not be evaluated
+    is a SKIP, never a PASS. The `absent` branch was the one place that did not
+    consult `gaps`, so `vist: {absent: true}` passed on a switch whose
+    `show virtual-ist` was refused - which proves nothing at all.
+    """
+    monkeypatch.setitem(fe01.gaps, "show virtual-ist", "was refused by the account")
+    (finding,) = run(fe01, {"vist": {"absent": True}})
+    assert finding.status is Status.SKIP
+    assert "refused" in finding.detail
+
+
+def test_a_real_vist_state_is_compared_rather_than_skipped(sparse):
+    """`IST STATUS up` in the capture has to reach the comparison.
+
+    This read `VirtualIst.oper_up`, which does not exist, and so skipped every
+    time with "printed no state" - about output that printed the state plainly.
+    """
+    (finding,) = run(sparse, {"vist": {"state": "up"}})
+    assert finding.status is Status.PASS
+    assert "printed no state" not in finding.detail
+
+
+def test_a_real_vist_peer_is_compared(sparse):
+    (finding,) = run(sparse, {"vist": {"peer": "10.41.8.10"}})
+    assert finding.status is Status.PASS
+
+
+def test_a_wrong_vist_peer_fails(sparse):
+    (finding,) = run(sparse, {"vist": {"peer": "10.41.8.99"}})
+    assert finding.status is Status.FAIL
+
+
 # --- lldp -----------------------------------------------------------------
 
 

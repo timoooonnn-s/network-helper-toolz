@@ -38,6 +38,11 @@ NO_PARTNER = "00:00:00:00:00:00"
 #: belongs to a tool that watches, not to one that reads once.
 RECENT_CHANGE_SECONDS = 15 * 60
 
+#: Named once because two rules read it: the MLT members and the ports
+#: themselves. An MLT rule that quietly treats "no port table" as "all members
+#: up" is worse than one that says it could not look.
+PORT_STATE_COMMAND = "show interfaces gigabitEthernet state"
+
 
 def _f(
     device: str,
@@ -265,7 +270,42 @@ def health_device(facts: Facts) -> list[Finding]:
                 )
             )
             continue
-        down = [m for m in members if not getattr(states.get(m), "oper_up", True)]
+        if not states:
+            # Without the port table there is nothing to judge the members
+            # against. This used to default a member with no row to `up`, so a
+            # run that could not read `show interfaces gigabitEthernet state`
+            # found every MLT healthy and said nothing - on a real 8.10 leaf
+            # that was eight MLTs, seven of them SMLT, checked against no data.
+            out.append(
+                _f(
+                    device,
+                    "mlt",
+                    subject,
+                    "members",
+                    Status.SKIP,
+                    "not checked: show interfaces gigabitEthernet state "
+                    + (facts.gaps.get(PORT_STATE_COMMAND) or "gave nothing"),
+                    PORT_STATE_COMMAND,
+                )
+            )
+            continue
+        # A member the port table does not list at all is unknown, not up.
+        unknown = [m for m in members if m not in states]
+        down = [m for m in members if m in states and not states[m].oper_up]
+        if unknown:
+            out.append(
+                _f(
+                    device,
+                    "mlt",
+                    subject,
+                    "members",
+                    Status.SKIP,
+                    f"not checked in full: {', '.join(unknown)} of {subject} "
+                    f"{'is' if len(unknown) == 1 else 'are'} not in the port table, so "
+                    f"{'its' if len(unknown) == 1 else 'their'} state is unknown",
+                    PORT_STATE_COMMAND,
+                )
+            )
         if down and len(down) == len(members):
             out.append(
                 _f(
@@ -298,10 +338,19 @@ def health_device(facts: Facts) -> list[Finding]:
                 )
             )
 
+    command = "show virtual-ist"
     vist = facts.virtual_ist
     if vist is not None:
-        up = getattr(vist, "oper_up", None)
-        if up is False:
+        # `up` is the IST STATUS column - the operational one. `enabled` beside
+        # it is the configuration flag, and the two disagree exactly when this
+        # rule matters, so do not substitute one for the other.
+        #
+        # Read by name, not through `getattr(vist, ..., None)`: this line asked
+        # for `oper_up`, which `VirtualIst` has never had, so it read None on
+        # every switch and neither branch below could fire. A pair that was
+        # genuinely split reported nothing at all. `tests/test_record_fields.py`
+        # now pins the name.
+        if not vist.up:
             out.append(
                 _f(
                     device,
@@ -309,15 +358,32 @@ def health_device(facts: Facts) -> list[Finding]:
                     "vIST",
                     "state",
                     Status.FAIL,
-                    "the vIST to the cluster peer is down - the pair is split, and an SMLT "
+                    f"the vIST to {vist.peer_ip} is down - the pair is split, and an SMLT "
                     "change on top of this is dangerous",
-                    "show virtual-ist",
+                    command,
                     "up",
-                    "down",
+                    vist.state or "down",
                 )
             )
-        elif up:
-            out.append(_ok(device, "mlt", "vIST", "state", "vIST is up", "show virtual-ist"))
+        else:
+            out.append(
+                _ok(device, "mlt", "vIST", "state", f"vIST to {vist.peer_ip} is up", command)
+            )
+    elif facts.gaps.get(command):
+        # Refused or unreadable is not the same as "this switch is not in a
+        # pair": one is unknown, the other is fine. An empty answer from a
+        # switch that simply has no vIST stays silent.
+        out.append(
+            _f(
+                device,
+                "mlt",
+                "vIST",
+                "state",
+                Status.SKIP,
+                f"not checked: {command} {facts.gaps[command]}",
+                command,
+            )
+        )
 
     # --- ports ---------------------------------------------------------------
     command = "show interfaces gigabitEthernet state"
