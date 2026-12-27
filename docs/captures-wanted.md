@@ -80,7 +80,7 @@ so even that is worth having - it does not need DDM enabled at all.
 |---|---|
 | **Command** | `show vlacp interface` |
 | **Unblocks** | the VLACP half of `(v)lacp interface`, which you listed as a must-have |
-| **Status** | `nh` captures it today and reports it as *captured but not parsed* |
+| **Status** | Parsed, and read by `nh health`, `nh snap` and `nh diff` |
 
 Done on 2026-12-26. I enabled VLACP by hand on the core link 1/1 of fe-01/fe-02
 in the lab, so the fixture carries a `true/true/UP` row against 25 disabled
@@ -93,6 +93,11 @@ table's `1/1` overwriting the state table's - and produced records that parse,
 validate and lie. No amount of documentation would have shown that.
 
 Nothing further needed, unless a production switch prints a different shape.
+
+Wired into `nh` on 2026-12-27, which was its own small lesson: the parser
+landed a day before anything read it, and the note saying the command was
+*captured but not parsed* outlived the parser in three files. For a day `nh`
+sent the command on every run and threw the answer away.
 
 ## 3. `dir` — captured, parser still to write
 

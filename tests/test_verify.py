@@ -301,11 +301,28 @@ def test_an_unplanned_reboot_is_caught_by_min_uptime(fe01):
 # --- unparsed -------------------------------------------------------------
 
 
-def test_a_captured_but_unparsed_command_is_reported_as_a_skip(fe01):
-    # There is no VLACP parser and no capture of it, so nothing is reported
-    # here - but if one were captured it must never read as a pass.
-    out = unparsed_findings(fe01.device, fe01)
-    assert all(f.status is Status.SKIP for f in out)
+def test_a_captured_but_unparsed_command_is_reported_as_a_skip(fe01, monkeypatch):
+    """`UNPARSED` is empty today, so this has to supply its own entry.
+
+    It used to assert `all(f.status is Status.SKIP for f in out)` over that
+    empty map, which is true of an empty list - the test passed and proved
+    nothing. The mechanism it is here to guard is that a command we captured
+    and cannot read reports as a skip and never as a pass.
+    """
+    from nethelp.tools.statecheck import commands
+
+    monkeypatch.setitem(commands.UNPARSED, "show mlt", "no parser, for the sake of this test")
+    (finding,) = unparsed_findings(fe01.device, fe01)
+    assert finding.status is Status.SKIP
+    assert finding.command == "show mlt"
+
+
+def test_a_command_that_was_not_captured_produces_no_unparsed_skip(fe01, monkeypatch):
+    """An entry for a command this device never sent is not this device's gap."""
+    from nethelp.tools.statecheck import commands
+
+    monkeypatch.setitem(commands.UNPARSED, "show something nobody sent", "no parser")
+    assert unparsed_findings(fe01.device, fe01) == []
 
 
 def test_every_finding_names_the_command_it_came_from(fe01):

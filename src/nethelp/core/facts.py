@@ -138,6 +138,31 @@ class Facts:
         return self.records("show lacp interface")
 
     @property
+    def vlacp_ports(self) -> tuple[Any, ...]:
+        """`show vlacp interface` -> one record per port, both tables merged.
+
+        VLACP is the only thing on a Fabric Engine switch that detects a link
+        which is up at the PHY and carries nothing end to end - a path through a
+        transport network or a media converter, where both ends see light from
+        the box in front of them. LACP says the bundle negotiated; VLACP says
+        the path is really there.
+        """
+        return self.records("show vlacp interface")
+
+    @property
+    def port_errors(self) -> tuple[Any, ...]:
+        """`show interfaces gigabitEthernet error` -> one record per port."""
+        return self.records("show interfaces gigabitEthernet error")
+
+    @property
+    def optics(self) -> Any | None:
+        """`show pluggable-optical-modules config` -> the DDM settings, or None.
+
+        One record for the switch, not per port: these are global settings.
+        """
+        return self.one("show pluggable-optical-modules config")
+
+    @property
     def lacp_aggregators(self) -> tuple[Any, ...]:
         """The aggregator tables of `show lacp interface`.
 

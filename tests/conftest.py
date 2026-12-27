@@ -20,6 +20,11 @@ CAPTURES = Path(__file__).parent / "captures"
 LAB = [f"fe-9.4-gns3-lab6-fe-0{i}" for i in (1, 2, 3, 4)]
 #: A real 8.10 box with only six commands captured - the release-spread case.
 SPARSE = "prod-vsp7254-voss8.10"
+#: The dojo fabric4 pair. The only capture sets here that carry
+#: `show vlacp interface`, `show interfaces gigabitEthernet error` and
+#: `show pluggable-optical-modules config`, which is why the checks that read
+#: those three are tested against these and not the lab6 four.
+FABRIC4 = [f"fe-9.4-dojo-fabric4-fe-0{i}" for i in (1, 2)]
 
 
 @pytest.fixture(scope="session")
@@ -60,6 +65,12 @@ def fe01(factory: RunnerFactory) -> Facts:
 @pytest.fixture(scope="session")
 def sparse(factory: RunnerFactory) -> Facts:
     return read(SPARSE, factory)
+
+
+@pytest.fixture(scope="session")
+def fabric4(factory: RunnerFactory) -> Facts:
+    """fe-01 of the dojo fabric4 lab: VLACP on 1/1, error counters, DDM config."""
+    return read(FABRIC4[0], factory)
 
 
 @pytest.fixture

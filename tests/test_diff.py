@@ -261,3 +261,45 @@ def test_an_unknown_label_lists_the_real_ones_without_the_timestamp(tmp_path):
     # The stamp has hyphens of its own, so a naive split reports 'snap-pre-change'.
     assert "pre-change" in str(exc.value)
     assert "2026" not in str(exc.value)
+
+
+# --- the counters, which are the reason to read anything twice ---------------
+
+
+def test_a_rising_error_counter_is_a_change_and_not_noise():
+    """FCS 0 -> 4821 across a change window is the finding, not the noise.
+
+    Every field of `port_errors` is a counter, so it is tempting to put the
+    group in `NOISE` - which would delete the one thing reading it twice is for.
+    A single absolute count is a question; a count that moved during the window
+    is a verdict. On VOSS the CRC errors are the `fcs` column.
+    """
+    before = {"port_errors": [{"port": "1/3", "fcs": 0, "align": 0}]}
+    after = {"port_errors": [{"port": "1/3", "fcs": 4821, "align": 3}]}
+    (changes, _) = compare_device("sw1", before, after)
+    (change,) = changes
+    assert change.kind is Kind.CHANGED
+    assert change.group == "port_errors"
+    assert change.key == "1/3"
+    assert "fcs: 0 -> 4821" in change.line
+
+
+def test_vlacp_going_down_is_a_change():
+    """A path that stopped answering during the window, which nothing else sees."""
+    row = {"port": "1/1", "admin_enabled": True, "oper_enabled": True, "port_state": "UP"}
+    before = {"vlacp_ports": [row]}
+    after = {"vlacp_ports": [{**row, "oper_enabled": False, "port_state": "DOWN"}]}
+    (changes, _) = compare_device("sw1", before, after)
+    (change,) = changes
+    assert change.kind is Kind.CHANGED
+    assert "oper_enabled" in change.line and "port_state" in change.line
+
+
+def test_free_space_falling_is_a_change():
+    """What an upgrade consumes, which is why the group is stored at all."""
+    before = {"flash": {"free_bytes": 6_060_000_000, "total_bytes": 6_260_000_000}}
+    after = {"flash": {"free_bytes": 1_200_000_000, "total_bytes": 6_260_000_000}}
+    (changes, _) = compare_device("sw1", before, after)
+    (change,) = changes
+    assert change.kind is Kind.CHANGED
+    assert "free_bytes" in change.line

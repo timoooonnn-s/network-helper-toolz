@@ -69,3 +69,38 @@ devices:
     release: 9.4.2
     groups: [wave-3]
     data: {upgrade_group: wave-3, rack: C02}
+
+  # The dojo fabric4 pair: the only capture sets here that carry VLACP, the
+  # port error counters and the DDM configuration.
+  fe-9.4-dojo-fabric4-fe-01:
+    hostname: 10.99.0.11
+    platform: voss
+    site: dojo
+    role: core
+    groups: [fabric, wave-4]
+    data: {upgrade_group: wave-4, rack: D01}
+
+  fe-9.4-dojo-fabric4-fe-02:
+    hostname: 10.99.0.12
+    platform: voss
+    site: dojo
+    role: core
+    groups: [fabric, wave-4]
+    data: {upgrade_group: wave-4, rack: D02}
+
+  # Two real DvR Controllers. `nh where` is the tool that wants these.
+  fe-9.4-dojo-dvr4-fe-01:
+    hostname: 10.99.0.11
+    platform: voss
+    site: dvr
+    role: controller
+    groups: [dvr]
+    data: {upgrade_group: wave-5, rack: D11}
+
+  fe-9.4-dojo-dvr4-fe-02:
+    hostname: 10.99.0.12
+    platform: voss
+    site: dvr
+    role: controller
+    groups: [dvr]
+    data: {upgrade_group: wave-5, rack: D12}

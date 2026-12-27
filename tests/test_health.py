@@ -174,3 +174,103 @@ def test_a_member_missing_from_the_port_table_is_unknown_not_up(fe01, monkeypatc
     monkeypatch.setattr(type(fe01), "port_states", property(lambda self: trimmed))
     out = [f for f in health_device(fe01) if f.status is Status.SKIP and missing in f.detail]
     assert out, f"{missing} vanished from the port table and no MLT rule noticed"
+
+
+# --- the three commands that were collected and thrown away ------------------
+
+
+def test_vlacp_is_read_at_all(fabric4):
+    """`show vlacp interface` was sent on every run and never looked at.
+
+    It stayed in the `UNPARSED` map after fabric-weft's parser landed, then came
+    out of it, and nothing replaced it: no `Facts` property, no check, no
+    snapshot group. The command cost a round trip per device and produced
+    nothing. It is also on the operator's must-have list.
+    """
+    assert len(fabric4.vlacp_ports) == 26
+    assert [p.port for p in fabric4.vlacp_ports if p.admin_enabled] == ["1/1"]
+
+
+def test_a_healthy_vlacp_port_is_not_reported(fabric4):
+    """1/1 is up and the other 25 are disabled. None of that is a finding."""
+    assert by_check(health_device(fabric4), "lacp", "vlacp") == []
+
+
+def test_vlacp_configured_and_not_answering_is_a_failure(fabric4, monkeypatch):
+    """The condition VLACP exists to detect, and the one no other check sees.
+
+    Constructed: the lab has no transport network to break, so no capture of
+    this estate can contain a `true/false/DOWN` row. Everything else about the
+    record is the real one from 1/1.
+    """
+    import dataclasses
+
+    real = next(p for p in fabric4.vlacp_ports if p.admin_enabled)
+    assert real.oper_enabled, "1/1 is supposed to be up in this capture"
+    broken = dataclasses.replace(real, oper_enabled=False, port_state="DOWN")
+    monkeypatch.setattr(type(fabric4), "vlacp_ports", property(lambda self: (broken,)))
+    (finding,) = by_check(health_device(fabric4), "lacp", "vlacp")
+    assert finding.status is Status.FAIL
+    assert "carries nothing" in finding.detail
+
+
+def test_port_errors_are_read_and_a_clean_port_is_quiet(fabric4):
+    assert len(fabric4.port_errors) == 26
+    assert all(p.clean for p in fabric4.port_errors), "fixture is supposed to be all zeros"
+    assert by_check(health_device(fabric4), "ports", "errors") == []
+
+
+def test_a_port_counting_crc_errors_is_reported_as_fcs(fabric4, monkeypatch):
+    """Constructed: all four real captures of this command are entirely zeros.
+
+    VOSS prints CRC under ERROR FCS and has no column called CRC, so the
+    finding has to name both or nobody will find it.
+    """
+    import dataclasses
+
+    real = fabric4.port_errors[0]
+    dirty = dataclasses.replace(real, fcs=4821, align=3)
+    monkeypatch.setattr(type(fabric4), "port_errors", property(lambda self: (dirty,)))
+    (finding,) = by_check(health_device(fabric4), "ports", "errors")
+    assert finding.status is Status.WARN
+    assert "FCS/CRC 4,821" in finding.detail
+    assert "cumulative" in finding.detail, "a raw counter without that caveat misleads"
+
+
+def test_a_discard_only_port_is_not_called_faulty(fabric4, monkeypatch):
+    """A rate-limit drop is policy working; a discard can be a full buffer."""
+    import dataclasses
+
+    real = fabric4.port_errors[0]
+    policy = dataclasses.replace(real, in_discards=90_000, rate_limit_drops=12_000)
+    monkeypatch.setattr(type(fabric4), "port_errors", property(lambda self: (policy,)))
+    assert by_check(health_device(fabric4), "ports", "errors") == []
+
+
+def test_the_factory_ddm_state_is_reported(fabric4):
+    """Traps on, monitoring off: every switch ships this way.
+
+    Reading `ddm-traps-send` alone says optical alerting is on, about a switch
+    where nothing is watching the optics, so no trap can ever be sent.
+    """
+    optics = fabric4.optics
+    assert optics is not None and optics.traps_send and not optics.monitoring
+    (finding,) = by_check(health_device(fabric4), "optics", "monitoring")
+    assert finding.status is Status.WARN
+    assert "factory default" in finding.detail, "do not make this read like somebody's error"
+
+
+def test_ddm_actually_watching_passes(fabric4, monkeypatch):
+    import dataclasses
+
+    watching = dataclasses.replace(fabric4.optics, monitoring=True)
+    monkeypatch.setattr(type(fabric4), "optics", property(lambda self: watching))
+    (finding,) = by_check(health_device(fabric4), "optics", "monitoring")
+    assert finding.status is Status.PASS
+
+
+def test_optics_that_could_not_be_read_is_a_skip_not_a_silence(fe01):
+    """The lab6 sets predate the command, which is the release-spread case."""
+    assert fe01.optics is None
+    (finding,) = by_check(health_device(fe01), "optics", "monitoring")
+    assert finding.status is Status.SKIP

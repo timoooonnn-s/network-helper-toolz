@@ -232,6 +232,138 @@ def health_device(facts: Facts) -> list[Finding]:
                 )
             )
 
+    # --- VLACP ---------------------------------------------------------------
+    # The condition VLACP exists to report: configured on a port, and the far
+    # end is not answering. That is a link which is up at the PHY and carries
+    # nothing end to end - through a transport network or a media converter,
+    # both ends see light from the box in front of them and neither notices the
+    # middle has gone. Nothing else on this platform detects it.
+    #
+    # A port with VLACP disabled is not a finding. Most ports are.
+    command = "show vlacp interface"
+    for vp in facts.vlacp_ports:
+        if vp.enabled_but_down:
+            out.append(
+                _f(
+                    device,
+                    "lacp",
+                    vp.port,
+                    "vlacp",
+                    Status.FAIL,
+                    f"VLACP is configured on {vp.port} and the far end is not answering "
+                    f"(port state {vp.port_state}) - the link is up but carries nothing "
+                    "end to end, which no other check on this switch can see",
+                    command,
+                    "up",
+                    vp.port_state,
+                )
+            )
+        elif vp.admin_enabled and vp.total_flaps:
+            out.append(
+                _f(
+                    device,
+                    "lacp",
+                    vp.port,
+                    "vlacp_flaps",
+                    Status.WARN,
+                    f"VLACP on {vp.port} is up now but has flapped {vp.total_flaps} time(s)"
+                    + (f", last at {vp.last_flap}" if vp.last_flap else "")
+                    + " - the path has been intermittent",
+                    command,
+                    "no flaps",
+                    f"{vp.total_flaps} flaps",
+                )
+            )
+
+    # --- error counters ------------------------------------------------------
+    # A port can be up, aggregating and still be corrupting frames. On VOSS the
+    # CRC count is printed under ERROR FCS - there is no column called CRC - and
+    # a rising FCS count is the difference between "the link is up" and "the
+    # link works". This is the number somebody wants when a change is blamed for
+    # loss that predates it.
+    #
+    # Discards and rate-limit drops are deliberately not counted as faults: a
+    # rate-limit drop is policy working, and a discard can be a full buffer on a
+    # healthy port. `PortErrors.errors` sums the physical counters only.
+    command = "show interfaces gigabitEthernet error"
+    dirty = [p for p in facts.port_errors if not p.clean]
+    for p in dirty:
+        parts = [
+            f"{name.replace('_', ' ')} {value:,}"
+            for name, value in (
+                ("FCS/CRC", p.fcs),
+                ("alignment", p.align),
+                ("frames_too_long", p.frames_too_long),
+                ("frames_too_short", p.frames_too_short),
+                ("link_failures", p.link_failures),
+                ("carrier_errors", p.carrier_errors),
+            )
+            if value
+        ]
+        out.append(
+            _f(
+                device,
+                "ports",
+                p.port,
+                "errors",
+                Status.WARN,
+                f"{p.port} has counted {p.errors:,} physical error(s): {', '.join(parts)}"
+                " - a counter is cumulative since it was last cleared, so compare two "
+                "reads before blaming a change",
+                command,
+                "no errors",
+                f"{p.errors:,}",
+            )
+        )
+
+    # --- optics / DDM --------------------------------------------------------
+    # Every switch leaves the factory with DDM traps *enabled* and DDM
+    # monitoring *disabled*, which reads as "optical alerting is on" to anybody
+    # who checks only `ddm-traps-send`. Nothing is watching the optics, so no
+    # trap will ever be sent. It is the default state of the whole estate.
+    command = "show pluggable-optical-modules config"
+    optics = facts.optics
+    if optics is not None:
+        if optics.traps_send and not optics.monitoring:
+            out.append(
+                _f(
+                    device,
+                    "optics",
+                    "ddm",
+                    "monitoring",
+                    Status.WARN,
+                    "DDM traps are enabled but DDM monitoring is off, so no optical trap can "
+                    "ever be sent - reading `ddm-traps-send` alone says alerting is on. This "
+                    "is the factory default, not a mistake somebody made.",
+                    command,
+                    "monitoring on",
+                    "monitoring off",
+                )
+            )
+        elif optics.traps_will_arrive:
+            out.append(
+                _ok(
+                    device,
+                    "optics",
+                    "ddm",
+                    "monitoring",
+                    "DDM is watching optics and can send a trap",
+                    command,
+                )
+            )
+    elif facts.gaps.get(command):
+        out.append(
+            _f(
+                device,
+                "optics",
+                "ddm",
+                "monitoring",
+                Status.SKIP,
+                f"not checked: {command} {facts.gaps[command]}",
+                command,
+            )
+        )
+
     # --- MLT and vIST --------------------------------------------------------
     command = "show mlt"
     states = index_by(facts.port_states, "port")

@@ -33,16 +33,18 @@ GROUPS: dict[str, tuple[Ask, ...]] = {
         Ask("show interfaces gigabitEthernet state", "ports"),
         Ask("show interfaces gigabitEthernet name", "ports", absent_ok=True),
         Ask("show interfaces gigabitEthernet interface", "ports", absent_ok=True),
+        # Error counters. A rising FCS count is the difference between "the
+        # link is up" and "the link works", and it is the first thing to look
+        # at when a change is blamed for packet loss that predates it. VOSS
+        # prints CRC errors under ERROR FCS; there is no column called CRC.
+        Ask("show interfaces gigabitEthernet error", "ports", absent_ok=True),
     ),
     "lacp": (
         Ask("show lacp interface", "lacp", absent_ok=True),
-        # Captured, but fabric-weft has no VLACP parser and no capture of this
-        # command exists anywhere in its fixtures yet. Sending it costs nothing
-        # and puts the raw output in the run directory, which is exactly what a
-        # parser needs - and the estate's rule is that only a real capture
-        # proves a parser, so this is how the gap gets closed rather than
-        # guessed. `UNPARSED` below makes the report say so instead of
-        # silently passing.
+        # VLACP: the only detector on this platform for a link that is up at
+        # the PHY and carries nothing end to end. Parsed since fabric-weft
+        # landed `VlacpInterface`; before that this was captured and reported
+        # as unparsed, and the note saying so outlived the parser by a day.
         Ask("show vlacp interface", "lacp", absent_ok=True),
     ),
     "mlt": (
@@ -76,6 +78,11 @@ GROUPS: dict[str, tuple[Ask, ...]] = {
         Ask("show isis spbm i-sid all", "fabric", absent_ok=True),
         Ask("show isis spbm nick-name", "fabric", absent_ok=True),
     ),
+    # Only the global settings. The per-port readings - `basic`, `detail`,
+    # `temperature`, `voltage` - have no parser, because every capture of them
+    # is from the Digital Twin, which has no optics fitted: the headers are
+    # known and the row shape is not. See docs/captures-wanted.md.
+    "optics": (Ask("show pluggable-optical-modules config", "optics", absent_ok=True),),
 }
 
 #: Groups a run asks for when it is not told. Everything but the two expensive
@@ -92,6 +99,7 @@ DEFAULT_GROUPS: tuple[str, ...] = (
     "isid",
     "l3",
     "fabric",
+    "optics",
 )
 
 #: Asked only when something needs them. `show i-sid mac-address-entry` is 3278

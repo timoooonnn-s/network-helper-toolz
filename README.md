@@ -351,20 +351,19 @@ Everything blocked on a real device capture is listed in
 **[docs/captures-wanted.md](docs/captures-wanted.md)**, with the exact command
 and why it matters. The short version:
 
-**Optics and DDM are not read.** `show pluggable-optical-modules` (plural - the
-config command is singular) would give light levels and temperature, which is
-what you want before an upgrade and when a link flaps. There is no parser and
-no capture to write one against. Worth knowing before you enable it: DDM
-monitoring defaults to **disabled**, and when enabled **the port goes down on
-any alarm**, so do not switch it on against production just to produce a
-capture.
-
-**`show vlacp interface` is captured but not parsed.** fabric-weft has no VLACP
-parser and no capture of that command exists in its fixtures, so there is
-nothing to write one against. The command is sent anyway - it costs nothing and
-puts the raw output in the run directory, which is exactly what a parser needs -
-and `nh verify` reports it as captured-but-unparsed rather than silently passing
-over it. Send a capture and the parser can follow.
+**Optical light levels and temperature are not read.** The DDM *configuration*
+is - `nh health` reports the factory state where traps are enabled and
+monitoring is off, so nothing is actually watching the optics - but the
+per-port readings are not. `show pluggable-optical-modules basic`, `detail`,
+`temperature` and `voltage` have no parser: every capture of them is from the
+Digital Twin, which has no optics fitted, so three give a real header with zero
+rows and `detail` gives nothing. The headers are known and the row shape is
+not, and those are the numbers somebody uses to decide whether a link is dying.
+One `basic` and one `detail` from a switch with optics in it closes this; see
+[docs/captures-wanted.md](docs/captures-wanted.md). Worth knowing before you
+enable DDM: monitoring defaults to **disabled**, and when enabled **the port
+goes down on any alarm**, so do not switch it on against production just to
+produce a capture.
 
 **ERS / BOSS is not checked.** fabric-weft reads it through differently named
 parsers that are deliberately outside the command map, so an ERS node needs its
