@@ -278,10 +278,32 @@ def test_an_isid_configured_but_not_advertised_fails_with_the_reason(fe01):
 
 
 def test_the_nickname_is_this_nodes_own(fe01):
-    # Taken from the 'config' rows, which are this node's; 'discover' rows
-    # belong to its neighbours and would make any node claim any nickname.
+    """From `show isis spbm`, this switch's own instance - not a neighbour's."""
     (finding,) = run(fe01, {"fabric": {"nickname": "0.00.11"}})
     assert finding.status is Status.PASS
+    assert finding.command == "show isis spbm", "a finding names the output it came from"
+
+
+def test_a_wrong_nickname_fails(fe01):
+    (finding,) = run(fe01, {"fabric": {"nickname": "0.00.99"}})
+    assert finding.status is Status.FAIL
+    assert "expected 0.00.99" in finding.detail
+
+
+def test_the_nickname_does_not_depend_on_the_switch_advertising_a_service(fe01, monkeypatch):
+    """A switch with a nickname and no I-SIDs still verifies its nickname.
+
+    The check used to read the nickname out of `show isis spbm i-sid all`,
+    taking the rows whose origin is `config`. That is the nickname of whoever
+    advertised each service, so it happens to be this node's - right up until
+    the node advertises nothing, when the check skipped and reported the
+    nickname as unverifiable. It also named `show isis spbm nick-name` in the
+    skip, a command it never read, and the I-SID table in the pass.
+    """
+    monkeypatch.setattr(type(fe01), "spbm_isids", property(lambda self: ()))
+    (finding,) = run(fe01, {"fabric": {"nickname": "0.00.11"}})
+    assert finding.status is Status.PASS
+    assert finding.command == "show isis spbm"
 
 
 # --- system ---------------------------------------------------------------
@@ -328,3 +350,36 @@ def test_a_command_that_was_not_captured_produces_no_unparsed_skip(fe01, monkeyp
 def test_every_finding_names_the_command_it_came_from(fe01):
     out = run(fe01, {"ports": {"1/1": {"oper": "up"}}, "isis": {"all_up": True}})
     assert all(f.command for f in out)
+
+
+# --- the rendering of a value nobody reported --------------------------------
+
+
+def test_a_state_nobody_reported_does_not_read_as_down():
+    """`None` is not `False`, and a finding must not make them look alike.
+
+    `_state` rendered both as "down", so an expectation of `down` against a
+    value the switch never reported produced "oper is down, expected down" -
+    with a FAIL beside it, because the comparison correctly saw `None != False`.
+    A reader cannot act on that: it does not say whether the port is down or
+    whether nobody looked.
+    """
+    from nethelp.tools.statecheck.verify import _compare
+
+    finding = _compare("sw1", "ports", "1/3", "oper", False, None, "show x", as_state=True)
+    assert finding.status is Status.FAIL
+    assert "not reported" in finding.detail
+    assert finding.detail != "1/3 oper is down, expected down"
+
+
+def test_up_and_down_still_render_as_up_and_down():
+    from nethelp.tools.statecheck.verify import _compare
+
+    assert (
+        "is up, as expected"
+        in _compare("sw1", "ports", "1/3", "oper", True, True, "show x", as_state=True).detail
+    )
+    assert (
+        "is down, expected up"
+        in _compare("sw1", "ports", "1/3", "oper", True, False, "show x", as_state=True).detail
+    )

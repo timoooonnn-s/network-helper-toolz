@@ -27,6 +27,19 @@ NO_PARTNER = "00:00:00:00:00:00"
 
 
 def _state(value: bool | None) -> str:
+    """`True` -> up, `False` -> down, and `None` is neither of those.
+
+    Rendering a missing value as "down" produced a finding that read
+    "1/3 oper is down, expected down" with a FAIL beside it, because `None` is
+    not `False` to the comparison but looked like it in the text. A reader given
+    that cannot tell whether the port is down or the switch never said.
+
+    Every caller is expected to turn a `None` into a skip before reaching here -
+    a value nobody reported proves nothing either way - so this spelling is the
+    backstop that makes a missed guard visible instead of plausible.
+    """
+    if value is None:
+        return "not reported"
     return "up" if value else "down"
 
 
@@ -1005,13 +1018,25 @@ def check_fabric(expect: DeviceExpect, facts: Facts) -> list[Finding]:
                     )
                 )
     if want.nickname is not None:
-        nick_command = "show isis spbm nick-name"
-        mine = {r.nickname for r in rows if str(r.origin).lower() == "config"}
-        got = sorted(n for n in mine if n)
+        # `show isis spbm` is this switch's own SPBM instance, and the authority
+        # for its nickname. This used to derive it from the I-SID table instead
+        # - `{r.nickname for r in rows if r.origin == "config"}` - which is the
+        # nickname of whichever node advertised each service. That is the same
+        # answer on a switch with services and *no* answer on one without, so a
+        # node with a nickname and no I-SIDs reported its nickname as
+        # unverifiable. The skip even blamed `show isis spbm nick-name`, a
+        # command this check never read, while the pass blamed the I-SID table.
+        # Rule 3 of this module: a finding names the output it came from.
+        nick_command = "show isis spbm"
+        instance = facts.spbm_instance
+        got = getattr(instance, "nickname", None) if instance is not None else None
         if not got:
-            out.append(_skip(expect.name, "fabric", "nickname", "value", nick_command, "gave none"))
+            why = facts.gaps.get(nick_command) or (
+                "has no nickname on this switch" if instance is not None else "gave nothing"
+            )
+            out.append(_skip(expect.name, "fabric", "nickname", "value", nick_command, why))
         else:
-            present = want.nickname in got
+            present = want.nickname == got
             out.append(
                 _mk(
                     expect.name,
@@ -1019,11 +1044,10 @@ def check_fabric(expect: DeviceExpect, facts: Facts) -> list[Finding]:
                     "nickname",
                     "value",
                     Status.PASS if present else Status.FAIL,
-                    f"nickname is {', '.join(got)}"
-                    + ("" if present else f", expected {want.nickname}"),
+                    f"nickname is {got}" + ("" if present else f", expected {want.nickname}"),
                     want.nickname,
-                    ", ".join(got),
-                    command,
+                    got,
+                    nick_command,
                 )
             )
     return out

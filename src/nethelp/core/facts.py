@@ -248,7 +248,19 @@ class Facts:
 
     @property
     def spbm_nicknames(self) -> tuple[Any, ...]:
+        """Every node's nickname as this one sees it - the whole fabric, not self."""
         return self.records("show isis spbm nick-name")
+
+    @property
+    def spbm_instance(self) -> Any | None:
+        """`show isis spbm` -> this switch's own SPBM instance.
+
+        The authority for "what is *my* nickname". The I-SID table also prints a
+        nickname per row, but only for nodes that advertise a service, so
+        deriving the local nickname from it fails on a switch that has none -
+        and attributes the answer to the wrong command.
+        """
+        return self.one("show isis spbm")
 
     @property
     def ip_interfaces(self) -> tuple[Any, ...]:
