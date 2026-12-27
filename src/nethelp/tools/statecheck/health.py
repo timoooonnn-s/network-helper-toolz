@@ -232,7 +232,7 @@ def health_device(facts: Facts) -> list[Finding]:
     # --- LACP ---------------------------------------------------------------
     command = "show lacp interface"
     if not facts.lacp_ports:
-        out += _unread(facts, command, "lacp", device, "partner")
+        out += _unread(facts, command, "lacp", "interfaces", "partner")
     for port in facts.lacp_ports:
         partner = (port.partner_oper.system_id or "").lower()
         # Only ports the switch has actually selected into an aggregator. An
@@ -417,12 +417,12 @@ def health_device(facts: Facts) -> list[Finding]:
             _f(
                 device,
                 "mlt",
-                device,
+                "all MLTs",
                 "members",
                 Status.SKIP,
                 f"not checked: the members of MLT {ids} cannot be judged without "
-                f"{PORT_STATE_COMMAND}, which "
-                + (facts.gaps.get(PORT_STATE_COMMAND) or "gave nothing"),
+                f"{PORT_STATE_COMMAND} "
+                + f"({facts.gaps.get(PORT_STATE_COMMAND) or 'it gave nothing'})",
                 PORT_STATE_COMMAND,
             )
         )
@@ -563,7 +563,7 @@ def health_device(facts: Facts) -> list[Finding]:
     command = PORT_STATE_COMMAND
     port_states = facts.port_states
     if not port_states:
-        out += _unread(facts, command, "ports", device, "oper")
+        out += _unread(facts, command, "ports", "interfaces", "oper")
     if port_states:
         # Only ports bound to something: an admin-up, unpatched access port is
         # normal and reporting all 40 of them buries the two that matter.
@@ -667,7 +667,7 @@ def health_device(facts: Facts) -> list[Finding]:
     # --- L3 ---------------------------------------------------------------------
     command = "show ip interface"
     if not facts.ip_interfaces:
-        out += _unread(facts, command, "l3", device, "oper")
+        out += _unread(facts, command, "l3", "interfaces", "oper")
     for iface in facts.ip_interfaces:
         # Direct attribute access, not `getattr(iface, "oper_up", True)`: that
         # default made a wrong or renamed field read as a healthy interface,

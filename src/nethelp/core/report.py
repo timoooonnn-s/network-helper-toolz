@@ -80,8 +80,17 @@ def terminal(result: RunResult, *, verbose: bool = False) -> str:
         body.append("")
 
     bad = [d for d in devices if d.reachable and (d.failed or d.count(Status.WARN))]
-    for d in sorted(bad, key=lambda d: (-d.failed, d.device)):
-        verdict = "FAIL" if d.failed else "WARN"
+    # `-v` says "show the checks that passed, not only the rest", and for a
+    # device with no failure and no warning it did not: such a device was in
+    # neither this list nor anywhere else that prints a pass, so its passes were
+    # unreachable at any verbosity. That is exactly the switch whose passes are
+    # the only good news - a sparse capture set where one check ran, passed, and
+    # eight could not run. In verbose mode every reachable device with findings
+    # gets its section, which is also why the SKIPPED roll-up below then has
+    # nothing left to say: each skip is listed under its own device.
+    shown = bad if not verbose else [d for d in devices if d.reachable and d.findings]
+    for d in sorted(shown, key=lambda d: (-d.failed, -d.count(Status.WARN), d.device)):
+        verdict = "FAIL" if d.failed else ("WARN" if d.count(Status.WARN) else "ok")
         body.append(
             f"{verdict}  {d.device}"
             f"  ({d.failed} failed, {d.count(Status.WARN)} warned, "
@@ -92,7 +101,7 @@ def terminal(result: RunResult, *, verbose: bool = False) -> str:
             body.append(f"    note  {warning}")
         body.append("")
 
-    skipped = [d for d in devices if d.reachable and d.count(Status.SKIP) and d not in bad]
+    skipped = [d for d in devices if d.reachable and d.count(Status.SKIP) and d not in shown]
     if skipped:
         body.append("SKIPPED - these checks could not run, so they proved nothing")
         for d in skipped:

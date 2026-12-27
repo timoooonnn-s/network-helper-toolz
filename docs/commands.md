@@ -133,34 +133,62 @@ look exactly like something you broke, an hour into troubleshooting.
 $ nh health -i examples/docs-inventory.yaml --offline examples/offline --site dc1 --no-log
 
 nh health · pre-change health
-2026-12-26T18:36:24+00:00 · 5 switch(es) · 13 check(s) · 5 pass · 7 warn · 1 skip
+2026-12-27T22:13:34+00:00 · 5 switch(es) · 25 check(s) · 6 pass · 7 warn · 12 skip
 
-WARN  dc1-core-1  (0 failed, 3 warned, 1 passed of 4)
-    WARN  isid   numbering convention  4 I-SID(s) do not follow the 7-digit prefix+VLAN scheme: 20040, 20060, 30100, 40000. Reported, not corrected.
-    WARN  ports  1/8 oper              1/8 is admin-up and down, and it is bound to a service or an MLT
-    WARN  ports  1/9 oper              1/9 is admin-up and down, and it is bound to a service or an MLT
+WARN  dc1-core-1  (0 failed, 3 warned, 1 passed of 5)
+    WARN  isid    numbering convention  4 I-SID(s) do not follow the 7-digit prefix+VLAN scheme: 20040, 20060, 30100, 40000. Reported, not corrected.
+    WARN  ports   1/8 oper              1/8 is admin-up and down, and it is bound to a service or an MLT
+    WARN  ports   1/9 oper              1/9 is admin-up and down, and it is bound to a service or an MLT
+    SKIP  optics  ddm monitoring        not checked: show pluggable-optical-modules config no capture of it in this capture set
 
-WARN  dc1-core-2  (0 failed, 1 warned, 1 passed of 2)
-    WARN  isid  numbering convention  4 I-SID(s) do not follow the 7-digit prefix+VLAN scheme: 20040, 20060, 30100, 40000. Reported, not corrected.
+WARN  dc1-core-2  (0 failed, 1 warned, 1 passed of 3)
+    WARN  isid    numbering convention  4 I-SID(s) do not follow the 7-digit prefix+VLAN scheme: 20040, 20060, 30100, 40000. Reported, not corrected.
+    SKIP  optics  ddm monitoring        not checked: show pluggable-optical-modules config no capture of it in this capture set
 
-WARN  dc1-core-3  (0 failed, 2 warned, 1 passed of 3)
-    WARN  isid  numbering convention  3 I-SID(s) do not follow the 7-digit prefix+VLAN scheme: 20010, 20020, 20030. Reported, not corrected.
-    WARN  mlt   MLT 20 members        MLT 20 (uplink-fe01-fe02) has no members - configured but carrying nothing
+WARN  dc1-core-3  (0 failed, 2 warned, 1 passed of 4)
+    WARN  isid    numbering convention  3 I-SID(s) do not follow the 7-digit prefix+VLAN scheme: 20010, 20020, 20030. Reported, not corrected.
+    WARN  mlt     MLT 20 members        MLT 20 (uplink-fe01-fe02) has no members - configured but carrying nothing
+    SKIP  optics  ddm monitoring        not checked: show pluggable-optical-modules config no capture of it in this capture set
 
-WARN  dc1-core-4  (0 failed, 1 warned, 1 passed of 2)
-    WARN  isid  numbering convention  3 I-SID(s) do not follow the 7-digit prefix+VLAN scheme: 20010, 20020, 20030. Reported, not corrected.
+WARN  dc1-core-4  (0 failed, 1 warned, 1 passed of 3)
+    WARN  isid    numbering convention  3 I-SID(s) do not follow the 7-digit prefix+VLAN scheme: 20010, 20020, 20030. Reported, not corrected.
+    SKIP  optics  ddm monitoring        not checked: show pluggable-optical-modules config no capture of it in this capture set
 
 SKIPPED - these checks could not run, so they proved nothing
+    dc1-edge-9  isid  numbering convention  not checked: show i-sid no capture of it in this capture set
     dc1-edge-9  isis  adjacencies all_up  not checked: show isis adjacencies no capture of it in this capture set
+    dc1-edge-9  l3  interfaces oper  not checked: show ip interface no capture of it in this capture set
+    dc1-edge-9  lacp  interfaces partner  not checked: show lacp interface no capture of it in this capture set
+    dc1-edge-9  mlt  all MLTs members  not checked: the members of MLT 1, 35, 38, 196, 197, 198, 199, 200 cannot be judged without show interfaces gigabitEthernet state (no capture of it in this capture set)
+    dc1-edge-9  optics  ddm monitoring  not checked: show pluggable-optical-modules config no capture of it in this capture set
+    dc1-edge-9  ports  interfaces oper  not checked: show interfaces gigabitEthernet state no capture of it in this capture set
+    dc1-edge-9  system  software commit  not checked: show software no capture of it in this capture set
 
-RESULT: INCOMPLETE - nothing contradicted the expectation, but 1 check(s) could not run, so they prove nothing
+RESULT: INCOMPLETE - nothing contradicted the expectation, but 12 check(s) could not run, so they prove nothing
         Fix the gaps, or accept them deliberately with --allow-skips.
 ```
 
 Read that from the bottom. The verdict is `INCOMPLETE`, not `WARN` or `PASS`,
-because one check **could not run** - `dc1-edge-9` has no `show isis
-adjacencies` in its capture set. Nothing contradicted the expectation, but the
-IS-IS state of that switch is unknown, and the exit code says so.
+because twelve checks **could not run**. Nothing contradicted the expectation,
+and the exit code refuses to call that health.
+
+`dc1-edge-9` is the point of this example. It is a real production switch with
+only six commands in its capture set, and the sweep says so eight times over
+rather than once: no software state, no IS-IS, no LACP, no port table, no
+I-SIDs, no L3, no optics - and the members of its eight MLTs cannot be judged
+without the port table, so they are named and left unjudged. The switch is not
+reported as healthy, because nobody established that it is.
+
+Note the MLT line in particular. Seven of those eight MLTs are SMLT, carrying
+services dual-homed to a peer. A sweep that cannot read the port table cannot
+say whether a single leg of any of them is down, and saying so is the whole
+job. The one thing it *could* read on that switch - its vIST, which is up -
+does not appear here, because passes are hidden unless you ask for them:
+`-v` shows them.
+
+The four `optics` skips on the core switches are the release-spread case in
+miniature: those captures predate the DDM command, so the sweep reports that it
+could not look rather than that there is nothing to see.
 
 The `isid numbering convention` warnings are the tool reporting a local
 convention it cannot be sure about. It never "corrects" an I-SID to match its
@@ -169,7 +197,7 @@ than mentioning it.
 
 | Flag | Does |
 |---|---|
-| `--groups LIST` | only some check groups, comma-separated. Default is all nine: `system, ports, lacp, mlt, lldp, isis, isid, l3, fabric` |
+| `--groups LIST` | only some check groups, comma-separated. Default is all ten: `system, ports, lacp, mlt, lldp, isis, isid, l3, fabric, optics` |
 | `--with EXTRAS` | extra, expensive reads: `macs`, `fib`, `routes`. The MAC table alone is 1.6 MB on a busy leaf, so they are opt-in |
 | `--allow-skips` | accept the gaps deliberately |
 
@@ -182,9 +210,16 @@ $ nh health -i examples/docs-inventory.yaml --offline examples/offline --site dc
 
 ...
 SKIPPED - these checks could not run, so they proved nothing
+    dc1-edge-9  isid  numbering convention  not checked: show i-sid no capture of it in this capture set
     dc1-edge-9  isis  adjacencies all_up  not checked: show isis adjacencies no capture of it in this capture set
+    dc1-edge-9  l3  interfaces oper  not checked: show ip interface no capture of it in this capture set
+    dc1-edge-9  lacp  interfaces partner  not checked: show lacp interface no capture of it in this capture set
+    dc1-edge-9  mlt  all MLTs members  not checked: the members of MLT 1, 35, 38, 196, 197, 198, 199, 200 cannot be judged without show interfaces gigabitEthernet state (no capture of it in this capture set)
+    dc1-edge-9  optics  ddm monitoring  not checked: show pluggable-optical-modules config no capture of it in this capture set
+    dc1-edge-9  ports  interfaces oper  not checked: show interfaces gigabitEthernet state no capture of it in this capture set
+    dc1-edge-9  system  software commit  not checked: show software no capture of it in this capture set
 
-RESULT: PASS - 13 check(s) on 5 switch(es), 1 not checked and accepted (--allow-skips)
+RESULT: PASS - 25 check(s) on 5 switch(es), 12 not checked and accepted (--allow-skips)
 ```
 
 It is on `nh health`, `nh preflight` and `nh verify`, because all three can skip
@@ -257,7 +292,7 @@ $ nh snap -i examples/docs-inventory.yaml --offline examples/offline -d dc1-core
 
 nh snap · pre · 2026-12-26T18:36:25+00:00 (offline)
 
-  ok        dc1-core-1: 23/24 command(s), 20 fact group(s)
+  ok        dc1-core-1: 23/27 command(s), 20 fact group(s), 4 gap(s)
 snapshot: runs/2026-12-26T1836Z-snap-pre/snapshot.json
 run directory: runs/2026-12-26T1836Z-snap-pre
 
@@ -268,8 +303,10 @@ after the change, either:
       then edit it and `nh verify`, to assert what the ticket promised
 ```
 
-`23/24 command(s)` is not an error - one command in the set is not available on
-every release, and the snapshot records which. `20 fact group(s)` is what was
+`23/27 command(s)` is not an error - four commands in the set are not available
+on every release, and `4 gap(s)` says the snapshot recorded which. These
+captures predate the optics and error-counter commands, which is exactly the
+release-spread case the gap list is for. `20 fact group(s)` is what was
 successfully parsed into facts that can be compared later.
 
 Note what it tells you to do next. There are two ways on from here and the tool
