@@ -229,7 +229,13 @@ says so instead of asserting it. Settle it and set `disputed: false`.
 
 Every DvR capture in `fabric-weft` comes from the fabric-dojo lab, whose domain
 never paired - `show dvr members` says `1 out of 4` on every node and
-`show dvr host-entries` says `Remote: 0 out of 0`. So there is no real output
+`show dvr host-entries` says `Remote: 0 out of 0`. The lab was rebuilt to its
+full design on 2026-12-28, which closed the easy half of this list (four routed
+VSNs on each Controller, real `DYNAMIC` host rows on real UNI ports, a DvR
+interface in a VRF so `VRFID` and `L3VSN ISID` finally differ, and the first
+capture of a Leaf anywhere). **Everything still asked for below needs a domain
+that distributes, which the GNS3 Digital Twin does not do** - it is not a
+configuration that can be fixed in the lab. So there is no real output
 anywhere of DvR actually *working*, and the healthy case is currently covered by
 reconstructed files in `tests/reconstructed/`.
 
@@ -261,7 +267,8 @@ What is needed from them, and why:
 | `show dvr host-entries` with `Remote:` greater than zero | a real **distributed** row. This is the one that matters: a peer's host is `DYNAMIC` too, and its `PORT` is this node's own uplink. The rule that only `NEXT HOP == the answering node` means a real port is written from the documentation and a reconstruction, not from output |
 | A row whose `NEXT HOP` is some other node | to confirm the spelling of the name, which `nh where` compares against |
 | `show dvr backbone-entries` with an `ADV-CONTROLLER` that is NOT the `NEXT HOP` | the one case that column exists for: an entry relayed through a backbone node. Both real captures name the answering node in both columns, so the difference - which is what stops `nh where` sending someone to a BCB with no host on it - is covered only by `tests/reconstructed/` |
-| `show dvr routes` from a Controller with SEVERAL subnets | the `interfaces advertised` check compares every enabled DvR interface against this table. Both real captures have exactly one subnet and advertise it, so the check has never seen a node where some are advertised and some are not - the finding it exists for |
+| `show dvr routes` with a `TYPE` of `E` or `R` | the legend documents Ecmp and Redistributed routes and no capture has ever produced either - every row anywhere prints `-`. A Controller with redistribution on would settle what those rows look like |
+| `show dvr interfaces` and `show dvr routes` that DISAGREE on an **enabled** interface | settled for the lab on 2026-12-28 and worth re-asking of production. A dead access port does not withdraw a route, removing the VLAN's I-SID is refused, and turning IP Shortcuts off empties both tables at once - the two only diverge when the gateways are administratively disabled, and then the interfaces read `disable`. If a production Controller ever lists an interface as `enable` whose subnet is missing from its routes, that capture brings back a check this suite deliberately does not have |
 
 Also useful, if a Leaf is reachable: the same three from a **Leaf**, to confirm
 whether a Leaf holds the domain's entries or only a path to its Controllers.

@@ -106,6 +106,7 @@ READS: dict[type, dict[str, str]] = {
     # rename in fabric-weft takes a check out without failing anything.
     DvrSummary: {
         "up": "health - True / False / None, and None is not False",
+        "is_controller": "health - only a Controller is expected to advertise anything",
         "role": "health, where - Controller or Leaf, named in the finding",
         "domain_id": "health",
         "operational_state": "health - the switch's own word, for the detail line",

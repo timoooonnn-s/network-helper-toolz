@@ -20,9 +20,7 @@ teaches people to skip the report.
 
 from __future__ import annotations
 
-import ipaddress
 from collections.abc import Mapping
-from typing import Any
 
 from nethelp.core.conventions import check_isid
 from nethelp.core.facts import Facts, index_by
@@ -102,35 +100,6 @@ def _unread(facts: Facts, command: str, group: str, subject: str, check: str) ->
             command,
         )
     ]
-
-
-def _dvr_subnet(interface: Any) -> tuple[str, str] | None:
-    """The interface's subnet as `show dvr routes` spells it, or None.
-
-    The two tables print the same subnet differently: `show dvr interfaces`
-    carries the switch's OWN address in it (10.10.40.252 with mask
-    255.255.255.0) and `show dvr routes` carries the network (10.10.40.0).
-    Comparing the printed addresses would find nothing in common and report
-    every interface as unadvertised - a confident, completely wrong FAIL on a
-    healthy Controller.
-
-    None when the mask is not a contiguous IPv4 mask, which is unjudgeable
-    rather than wrong: the caller turns it into a skip.
-    """
-    mask = (getattr(interface, "mask", "") or "").strip()
-    address = getattr(interface, "address", "") or ""
-    try:
-        network = ipaddress.IPv4Network(f"{address}/{mask}", strict=False)
-    except ValueError:
-        return None
-    return (str(network.network_address), mask)
-
-
-def _dvr_named(interface: Any, subnet: tuple[str, str] | None) -> str:
-    """One unadvertised interface, as the finding names it."""
-    where = f"{subnet[0]}/{subnet[1]}" if subnet else getattr(interface, "address", "?")
-    isid = getattr(interface, "l2_isid", None)
-    return f"{where} (I-SID {isid})" if isid is not None else str(where)
 
 
 # --------------------------------------------------------------------------
@@ -915,72 +884,88 @@ def health_device(facts: Facts) -> list[Finding]:
                 )
             )
 
-    # The subnets this node is CONFIGURED to route for, against the ones it
-    # actually ADVERTISES. Two commands, and neither answers this alone: an
-    # enabled DvR interface that is missing from `show dvr routes` is a subnet
-    # no Leaf in the domain will learn, while the interface itself is up, has
-    # its gateway address, and reads as healthy in every other rule here. It is
-    # the DvR equivalent of a VLAN configured on a port and not in the I-SID.
+    # A DvR Controller that is Up and ADVERTISES NOTHING. The Controllers hold
+    # the gateways; a Leaf is never given a Controller address and learns every
+    # subnet it routes to from this table. A Controller advertising nothing is
+    # therefore an outage for every Leaf in the domain, while `show dvr` reports
+    # Role Controller and Operational State Up and every other rule here passes.
+    #
+    # MEASURED, not reasoned about, on a live 9.4.0.0 Controller on 2026-12-28.
+    # Three states do NOT produce it, and knowing which is what keeps the check
+    # honest about what it can see:
+    #
+    #   * shutting a VSN's only access port leaves the route in place - a DvR
+    #     subnet is advertised on configuration, not on port state;
+    #   * removing the VLAN's I-SID is refused: `Error: Disable DVR on vlan
+    #     before changing or deleting i-sid`;
+    #   * turning IP Shortcuts off empties the interface table too and sets
+    #     Operational State Down, which `instance state` already reports.
+    #
+    # What DOES produce it is `no dvr enable` on the VLANs: the interfaces stay
+    # LISTED, Admin State disable, and the routes go. That is why the finding
+    # counts the listed interfaces rather than the enabled ones - filtering on
+    # `admin_enabled` first, as the first version of this check did, looks at
+    # the one state that is switched off in exactly this fault and concludes
+    # there was nothing to advertise. It then passes, silently, on a Controller
+    # that routes nothing. `tests/fixtures/...-gateways-off-...` in fabric-weft
+    # is the capture.
     command = "show dvr routes"
-    configured = [i for i in facts.dvr_interfaces if i.admin_enabled]
-    # Read before the guard rather than inside it. `Facts.records` is what puts
-    # a missing command into `gaps`, so a routes table that no rule ever asked
-    # for is one `_unread` below cannot report: the check would vanish instead
-    # of becoming a skip, which is the exact failure this branch is about.
-    advertised = {(r.destination, r.mask) for r in facts.dvr_routes}
-    if configured and command not in facts.gaps:
-        subnets = [(i, _dvr_subnet(i)) for i in configured]
-        unjudgeable = [i for i, subnet in subnets if subnet is None]
-        missing = [
-            (i, subnet) for i, subnet in subnets if subnet is not None and subnet not in advertised
-        ]
-        if missing:
-            named = ", ".join(_dvr_named(i, subnet) for i, subnet in missing)
-            out.append(
-                _f(
-                    device,
-                    "dvr",
-                    "interfaces",
-                    "advertised",
-                    Status.FAIL,
-                    f"{len(missing)} of {len(configured)} enabled DvR interface(s) are not "
-                    f"advertised to the domain - {named}. The Leaves will not learn the "
-                    "subnet, however healthy the interface itself looks",
-                    command,
-                    f"{len(configured)} advertised",
-                    f"{len(configured) - len(missing)} advertised",
-                )
-            )
-        elif unjudgeable:
-            out.append(
-                _f(
-                    device,
-                    "dvr",
-                    "interfaces",
-                    "advertised",
-                    Status.SKIP,
-                    not_checked(
-                        command,
-                        f"{len(unjudgeable)} DvR interface(s) printed a mask that is not a "
-                        "contiguous IPv4 mask, so their subnet could not be worked out",
-                    ),
-                    command,
-                )
-            )
-        else:
+    # Read before the guard, not inside it. `Facts.records` is what puts a
+    # missing command into `gaps`, so a routes table no rule ever asked for is
+    # one `_unread` cannot report: the check would vanish instead of becoming a
+    # skip - the exact failure this branch is about.
+    dvr_routes = facts.dvr_routes
+    if dvr is not None and dvr.is_controller and dvr.up and command not in facts.gaps:
+        listed = facts.dvr_interfaces
+        if dvr_routes:
             out.append(
                 _ok(
                     device,
                     "dvr",
                     "interfaces",
-                    "advertised",
-                    f"all {len(configured)} DvR interface(s) are advertised to the domain",
+                    "advertising",
+                    f"advertises {len(dvr_routes)} subnet(s) to the domain, "
+                    f"from {len(listed)} DvR interface(s)",
                     command,
+                )
+            )
+        elif listed:
+            off = sum(1 for i in listed if i.admin_enabled is False)
+            how = f", {off} of them administratively disabled" if off else ""
+            out.append(
+                _f(
+                    device,
+                    "dvr",
+                    "interfaces",
+                    "advertising",
+                    Status.FAIL,
+                    f"an operational DvR Controller advertising no subnet at all, while it "
+                    f"lists {len(listed)} DvR interface(s){how}. No Leaf in the domain learns "
+                    "a subnet from this node",
+                    command,
+                    "at least 1 subnet advertised",
+                    "0 advertised",
+                )
+            )
+        else:
+            out.append(
+                _f(
+                    device,
+                    "dvr",
+                    "interfaces",
+                    "advertising",
+                    Status.WARN,
+                    "an operational DvR Controller with no DvR interface configured at all, so "
+                    "it advertises nothing - a build that stopped after `dvr controller` looks "
+                    "exactly like this",
+                    command,
+                    "at least 1 DvR interface",
+                    "0",
                 )
             )
     if dvr is not None:
         out += _unread(facts, "show dvr interfaces", "dvr", "interfaces", "listed")
-        out += _unread(facts, command, "dvr", "interfaces", "advertised")
+        out += _unread(facts, command, "dvr", "interfaces", "advertising")
     return out
 
 

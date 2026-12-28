@@ -243,14 +243,14 @@ pass and one does not. `-v` shows the passes:
 $ nh health -i examples/docs-inventory.yaml --offline examples/offline --site dc2 -d dc2-ctrl-1 --no-log -v
 
 nh health · pre-change health
-2026-12-28T08:51:44+00:00 · 1 switch(es) · 13 check(s) · 3 pass · 1 fail · 9 skip
+2026-12-28T10:02:22+00:00 · 1 switch(es) · 13 check(s) · 3 pass · 1 fail · 9 skip
 
 FAIL  dc2-ctrl-1  (1 failed, 0 warned, 3 passed of 13)
-    FAIL  dvr     domain resolved        this node has resolved 1 of the 2 member(s) its DvR domain declares - it has not paired with the rest, so anything it reports about DvR hosts or routes covers only its own ports
+    FAIL  dvr     domain resolved         this node has resolved 1 of the 2 member(s) its DvR domain declares - it has not paired with the rest, so anything it reports about DvR hosts or routes covers only its own ports
     ...
-    ok    dvr     backbone resolved      all 1 DvR node(s) of this area are resolved
-    ok    dvr     instance state         DvR Controller in domain 1, up
-    ok    dvr     interfaces advertised  all 1 DvR interface(s) are advertised to the domain
+    ok    dvr     backbone resolved       all 1 DvR node(s) of this area are resolved
+    ok    dvr     instance state          DvR Controller in domain 1, up
+    ok    dvr     interfaces advertising  advertises 1 subnet(s) to the domain, from 1 DvR interface(s)
 
 RESULT: FAIL - 1 of 13 check(s) failed on 1 of 1 switch(es)
 ```
@@ -266,16 +266,29 @@ member, so the area count is reported beside the domain count and never
 instead of it. Judging membership by the area count alone passes a Controller
 that has paired with nobody - which is exactly what these two are.
 
-**`interfaces advertised`** compares two commands that nothing else here
-compares: `show dvr interfaces`, the subnets this node is configured to route
-for, against `show dvr routes`, the ones it actually distributes. An enabled
-interface missing from the routes is a subnet no Leaf in the domain will learn,
-while the interface itself is up, has its gateway address, and reads as healthy
-in every other check. The two tables also spell the same subnet differently -
-the interface carries the switch's own address in it (`10.10.40.252`) and the
-route carries the network (`10.10.40.0`) - so they are compared as networks.
-Comparing the printed addresses finds nothing in common and reports every
-healthy Controller in the estate as advertising nothing.
+**`interfaces advertising`** asks whether this Controller distributes anything
+at all. The Controllers hold the gateways; a Leaf is never given a Controller
+address and learns every subnet it routes to from `show dvr routes`. So a
+Controller advertising nothing is an outage for every Leaf in its domain -
+while `show dvr` reports Role Controller and Operational State Up and every
+other check here passes.
+
+The shape of that fault was measured on a live 9.4.0.0 Controller on
+2026-12-28, because the first version of this check guessed it and guessed
+wrong. Three things do **not** cause it:
+
+| Tried | What the switch did |
+|---|---|
+| shut the VSN's only access port | the route stays - a DvR subnet is advertised on configuration, not on port state |
+| remove the VLAN's I-SID | refused: `Error: Disable DVR on vlan before changing or deleting i-sid` |
+| turn IP Shortcuts off | **both** tables empty and Operational State goes Down, which `instance state` already reports |
+
+What does cause it is `no dvr enable` on the VLANs: the interfaces stay
+**listed**, with Admin State `disable`, and the routes go. The first version of
+this check filtered the interfaces on their admin state before comparing, which
+is the one state this fault switches off - so it found nothing to compare and
+**passed**, on a Controller routing nothing. The check now counts what is
+listed, and names how many are disabled.
 
 The per-host DvR tables - `host-entries`, `database`, `backbone-entries` -
 are **not** in this sweep. They carry a row per host in the domain, and they

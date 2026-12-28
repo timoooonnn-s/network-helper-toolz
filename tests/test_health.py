@@ -409,82 +409,104 @@ def test_with_vlacp_on_globally_the_per_port_check_still_fires(
     assert "far end is not answering" in port_findings[0].detail
 
 
-# --- DvR: configured against advertised --------------------------------------
+# --- DvR: a Controller that advertises nothing -------------------------------
+#
+# The rule used to compare `show dvr interfaces` against `show dvr routes` and
+# FAIL on an enabled interface whose subnet was missing. Measured on a live
+# 9.4.0.0 Controller on 2026-12-28: that state cannot be reached. A dead access
+# port leaves the route in place, removing the VLAN's I-SID is refused, and
+# turning IP Shortcuts off empties both tables at once. What DOES happen is
+# `no dvr enable` on the VLANs - the interfaces stay listed with Admin State
+# disable and the routes go - and the old rule PASSED on it, because it filtered
+# on `admin_enabled` before looking, and that is the one state the fault
+# switches off. These tests use that switch's real output.
+
+GATEWAYS_OFF = CAPTURES / "_gateways-off"
 
 
-def test_an_advertised_dvr_interface_passes(dvr4: Facts) -> None:
-    """Both Controllers route for 10.10.40.0/24 and both advertise it.
+def _with_gateways_off(tmp_path: Path) -> Facts:
+    """The dvr4 set with the three DvR tables replaced by the real broken ones."""
+    capture = tmp_path / DVR4[0]
+    shutil.copytree(CAPTURES / DVR4[0], capture)
+    for name in ("show_dvr.txt", "show_dvr_interfaces.txt", "show_dvr_routes.txt"):
+        shutil.copyfile(GATEWAYS_OFF / name, capture / name)
+    return read(DVR4[0], RunnerFactory("offline", capture_root=tmp_path))
 
-    The PASS is only reachable because the two tables are compared as networks:
-    `show dvr interfaces` prints the switch's own address in the subnet
-    (10.10.40.252) and `show dvr routes` prints the network (10.10.40.0).
-    Comparing the printed addresses finds nothing in common, and every healthy
-    Controller in the estate reads as not advertising anything.
-    """
+
+def test_a_controller_that_advertises_its_subnets_passes(dvr4: Facts) -> None:
     out = health_device(dvr4)
-    advertised = [f for f in out if f.group == "dvr" and f.check == "advertised"]
-    assert len(advertised) == 1
-    assert advertised[0].status is Status.PASS
-    assert advertised[0].command == "show dvr routes"
-    assert "all 1 DvR interface(s)" in advertised[0].detail
+    advertising = [f for f in out if f.group == "dvr" and f.check == "advertising"]
+    assert len(advertising) == 1
+    assert advertising[0].status is Status.PASS
+    assert advertising[0].command == "show dvr routes"
+    assert "advertises 1 subnet(s)" in advertising[0].detail
 
 
-def test_a_dvr_interface_that_is_not_advertised_fails(
-    factory: RunnerFactory, tmp_path: Path
-) -> None:
-    """The finding this rule exists for, and one nothing else here would make.
+def test_a_controller_that_lists_its_gateways_and_advertises_none_fails(tmp_path: Path) -> None:
+    """The finding this rule exists for, from the switch that produced it.
 
-    The interface is up, enabled, has its gateway address and passes every
-    other DvR rule; it is simply not in the routes the node distributes, so no
-    Leaf in the domain learns the subnet. Produced by moving the route to
-    another prefix, which is what a mistyped or withdrawn route looks like.
+    `show dvr` still says Role Controller and Operational State Up, all four
+    interfaces are still listed, and `show dvr routes` is empty. Every other DvR
+    rule here passes on this node.
     """
+    out = health_device(_with_gateways_off(tmp_path))
+
+    advertising = [f for f in out if f.check == "advertising"]
+    assert len(advertising) == 1
+    assert advertising[0].status is Status.FAIL
+    assert "lists 4 DvR interface(s)" in advertising[0].detail
+    assert "4 of them administratively disabled" in advertising[0].detail
+    assert advertising[0].expected == "at least 1 subnet advertised"
+    assert advertising[0].actual == "0 advertised"
+
+
+def test_the_disabled_interfaces_do_not_talk_the_rule_out_of_firing(tmp_path: Path) -> None:
+    """The bug in the first version of this check, pinned so it cannot come back.
+
+    Filtering the interfaces on `admin_enabled` before comparing leaves nothing
+    to compare in exactly this fault, and the rule then reports a Controller
+    that routes nothing as healthy.
+    """
+    facts = _with_gateways_off(tmp_path)
+    assert [i.admin_enabled for i in facts.dvr_interfaces] == [False, False, False, False]
+    assert facts.dvr_routes == ()
+    statuses = {f.status for f in health_device(facts) if f.check == "advertising"}
+    assert statuses == {Status.FAIL}, "a Controller advertising nothing must not read as healthy"
+
+
+def test_a_controller_with_no_dvr_interface_at_all_warns(tmp_path: Path) -> None:
+    """A build that stopped after `dvr controller` looks exactly like this."""
     capture = tmp_path / DVR4[0]
     shutil.copytree(CAPTURES / DVR4[0], capture)
-    routes = capture / "show_dvr_routes.txt"
-    routes.write_text(
-        routes.read_text().replace("10.10.40.0      255.255.255.0", "10.10.99.0      255.255.255.0")
-    )
-    facts = read(DVR4[0], RunnerFactory("offline", capture_root=tmp_path))
-    out = health_device(facts)
-
-    advertised = [f for f in out if f.check == "advertised"]
-    assert len(advertised) == 1
-    assert advertised[0].status is Status.FAIL
-    assert "10.10.40.0/255.255.255.0" in advertised[0].detail
-    assert "I-SID 20040" in advertised[0].detail
-    assert advertised[0].expected == "1 advertised"
-    assert advertised[0].actual == "0 advertised"
-
-
-def test_a_disabled_dvr_interface_is_not_expected_to_be_advertised(
-    factory: RunnerFactory, tmp_path: Path
-) -> None:
-    """An interface the operator turned off is not a fault, and reporting it as
-    one would make the rule useless on any node with a prepared subnet."""
-    capture = tmp_path / DVR4[0]
-    shutil.copytree(CAPTURES / DVR4[0], capture)
-    interfaces = capture / "show_dvr_interfaces.txt"
-    interfaces.write_text(
-        interfaces.read_text().replace("enable       disable", "disable      disable")
-    )
+    for name in ("show_dvr_interfaces.txt", "show_dvr_routes.txt"):
+        rows = [
+            line
+            for line in (capture / name).read_text().splitlines()
+            if not line.startswith("10.10.")
+        ]
+        (capture / name).write_text("\n".join(rows).replace(" out of 1 ", " out of 0 ") + "\n")
     facts = read(DVR4[0], RunnerFactory("offline", capture_root=tmp_path))
 
-    assert [f for f in health_device(facts) if f.check == "advertised"] == []
+    (advertising,) = [f for f in health_device(facts) if f.check == "advertising"]
+    assert advertising.status is Status.WARN
+    assert "no DvR interface configured at all" in advertising.detail
 
 
-def test_an_unreadable_routes_table_on_a_dvr_node_is_a_skip(
-    factory: RunnerFactory, tmp_path: Path
-) -> None:
+def test_an_unreadable_routes_table_on_a_dvr_node_is_a_skip(tmp_path: Path) -> None:
     """Not a pass. A node whose routes could not be read has a domain whose
-    subnets nobody checked, which is the gap this whole branch is about."""
+    subnets nobody checked, which is the gap this whole branch is about.
+
+    It is also why `facts.dvr_routes` is read BEFORE the guard that uses it:
+    `Facts.records` is what records the gap, so a table no rule asked for is a
+    table `_unread` cannot report, and the check vanishes instead of skipping.
+    """
     capture = tmp_path / DVR4[0]
     shutil.copytree(CAPTURES / DVR4[0], capture)
     (capture / "show_dvr_routes.txt").unlink()
     facts = read(DVR4[0], RunnerFactory("offline", capture_root=tmp_path))
     out = health_device(facts)
 
-    advertised = [f for f in out if f.check == "advertised"]
-    assert len(advertised) == 1
-    assert advertised[0].status is Status.SKIP
-    assert "not checked: show dvr routes" in advertised[0].detail
+    advertising = [f for f in out if f.check == "advertising"]
+    assert len(advertising) == 1
+    assert advertising[0].status is Status.SKIP
+    assert "not checked: show dvr routes" in advertising[0].detail
