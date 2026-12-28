@@ -65,6 +65,8 @@ FACT_GROUPS: dict[str, str] = {
     "dvr_summary": "dvr_summary",
     "dvr_members": "dvr_members",
     "dvr_backbone_members": "dvr_backbone_members",
+    "dvr_interfaces": "dvr_interfaces",
+    "dvr_routes": "dvr_routes",
     "vlacp_global": "vlacp_global",
     # Free space before and after an upgrade is the number the window turns on,
     # and `dir` is already collected for preflight.

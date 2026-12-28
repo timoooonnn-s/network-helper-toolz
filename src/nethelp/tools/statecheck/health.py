@@ -20,7 +20,9 @@ teaches people to skip the report.
 
 from __future__ import annotations
 
+import ipaddress
 from collections.abc import Mapping
+from typing import Any
 
 from nethelp.core.conventions import check_isid
 from nethelp.core.facts import Facts, index_by
@@ -100,6 +102,35 @@ def _unread(facts: Facts, command: str, group: str, subject: str, check: str) ->
             command,
         )
     ]
+
+
+def _dvr_subnet(interface: Any) -> tuple[str, str] | None:
+    """The interface's subnet as `show dvr routes` spells it, or None.
+
+    The two tables print the same subnet differently: `show dvr interfaces`
+    carries the switch's OWN address in it (10.10.40.252 with mask
+    255.255.255.0) and `show dvr routes` carries the network (10.10.40.0).
+    Comparing the printed addresses would find nothing in common and report
+    every interface as unadvertised - a confident, completely wrong FAIL on a
+    healthy Controller.
+
+    None when the mask is not a contiguous IPv4 mask, which is unjudgeable
+    rather than wrong: the caller turns it into a skip.
+    """
+    mask = (getattr(interface, "mask", "") or "").strip()
+    address = getattr(interface, "address", "") or ""
+    try:
+        network = ipaddress.IPv4Network(f"{address}/{mask}", strict=False)
+    except ValueError:
+        return None
+    return (str(network.network_address), mask)
+
+
+def _dvr_named(interface: Any, subnet: tuple[str, str] | None) -> str:
+    """One unadvertised interface, as the finding names it."""
+    where = f"{subnet[0]}/{subnet[1]}" if subnet else getattr(interface, "address", "?")
+    isid = getattr(interface, "l2_isid", None)
+    return f"{where} (I-SID {isid})" if isid is not None else str(where)
 
 
 # --------------------------------------------------------------------------
@@ -883,6 +914,73 @@ def health_device(facts: Facts) -> list[Finding]:
                     command,
                 )
             )
+
+    # The subnets this node is CONFIGURED to route for, against the ones it
+    # actually ADVERTISES. Two commands, and neither answers this alone: an
+    # enabled DvR interface that is missing from `show dvr routes` is a subnet
+    # no Leaf in the domain will learn, while the interface itself is up, has
+    # its gateway address, and reads as healthy in every other rule here. It is
+    # the DvR equivalent of a VLAN configured on a port and not in the I-SID.
+    command = "show dvr routes"
+    configured = [i for i in facts.dvr_interfaces if i.admin_enabled]
+    # Read before the guard rather than inside it. `Facts.records` is what puts
+    # a missing command into `gaps`, so a routes table that no rule ever asked
+    # for is one `_unread` below cannot report: the check would vanish instead
+    # of becoming a skip, which is the exact failure this branch is about.
+    advertised = {(r.destination, r.mask) for r in facts.dvr_routes}
+    if configured and command not in facts.gaps:
+        subnets = [(i, _dvr_subnet(i)) for i in configured]
+        unjudgeable = [i for i, subnet in subnets if subnet is None]
+        missing = [
+            (i, subnet) for i, subnet in subnets if subnet is not None and subnet not in advertised
+        ]
+        if missing:
+            named = ", ".join(_dvr_named(i, subnet) for i, subnet in missing)
+            out.append(
+                _f(
+                    device,
+                    "dvr",
+                    "interfaces",
+                    "advertised",
+                    Status.FAIL,
+                    f"{len(missing)} of {len(configured)} enabled DvR interface(s) are not "
+                    f"advertised to the domain - {named}. The Leaves will not learn the "
+                    "subnet, however healthy the interface itself looks",
+                    command,
+                    f"{len(configured)} advertised",
+                    f"{len(configured) - len(missing)} advertised",
+                )
+            )
+        elif unjudgeable:
+            out.append(
+                _f(
+                    device,
+                    "dvr",
+                    "interfaces",
+                    "advertised",
+                    Status.SKIP,
+                    not_checked(
+                        command,
+                        f"{len(unjudgeable)} DvR interface(s) printed a mask that is not a "
+                        "contiguous IPv4 mask, so their subnet could not be worked out",
+                    ),
+                    command,
+                )
+            )
+        else:
+            out.append(
+                _ok(
+                    device,
+                    "dvr",
+                    "interfaces",
+                    "advertised",
+                    f"all {len(configured)} DvR interface(s) are advertised to the domain",
+                    command,
+                )
+            )
+    if dvr is not None:
+        out += _unread(facts, "show dvr interfaces", "dvr", "interfaces", "listed")
+        out += _unread(facts, command, "dvr", "interfaces", "advertised")
     return out
 
 

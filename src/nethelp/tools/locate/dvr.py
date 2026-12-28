@@ -39,6 +39,14 @@ COMMAND = "show dvr host-entries"
 #: looks exactly like asking the whole domain and finding nothing.
 MEMBERS = "show dvr members"
 
+#: Read with them. `show dvr host-entries` gives a NEXT HOP, which on an entry
+#: that was relayed is the node the path goes THROUGH; this table gives the
+#: ADV-CONTROLLER, which is the node that learned the host on its own UNI port
+#: and advertised it. The two differ exactly when it matters - a domain with a
+#: BCB between its Controllers - and following the next hop then sends someone
+#: to a backbone node that has no host on it at all.
+BACKBONE = "show dvr backbone-entries"
+
 
 @dataclass(frozen=True, slots=True)
 class DvrHit:
@@ -91,6 +99,20 @@ class DvrHit:
 
 
 @dataclass(frozen=True, slots=True)
+class BackboneSighting:
+    """One `show dvr backbone-entries` row: the host, and who advertises it."""
+
+    device: str
+    """The node that answered - never where the host is."""
+
+    address: str
+    mac: str
+    l2_isid: int | None
+    adv_controller: str | None
+    next_hop: str | None
+
+
+@dataclass(frozen=True, slots=True)
 class DvrSearch:
     """What DvR knows about one address, and how much of the estate was asked."""
 
@@ -121,6 +143,23 @@ class DvrSearch:
     """Nodes that answered but have paired with nobody, so they know only their
     own ports. An island's silence about a host is not evidence about the host.
     """
+
+    backbone: tuple[BackboneSighting, ...] = ()
+    """`show dvr backbone-entries` rows for the address, from every node asked."""
+
+    @property
+    def owners(self) -> tuple[str, ...]:
+        """The Controllers the backbone says advertise the address, de-duplicated.
+
+        This is the one name in DvR that means "the host is on THAT node's
+        port". Everything else - a next hop, a nickname - is a direction.
+        """
+        seen: dict[str, None] = {}
+        for sighting in self.backbone:
+            name = (sighting.adv_controller or "").strip()
+            if name:
+                seen.setdefault(name, None)
+        return tuple(seen)
 
     @property
     def in_a_dvr_estate(self) -> bool:
@@ -168,6 +207,13 @@ class DvrSearch:
         for hit in sorted(self.hits, key=lambda h: not h.is_location):
             if hit.mac:
                 seen.setdefault(hit.mac.lower(), None)
+        # The backbone table carries the MAC as well, and it is the only source
+        # of one when none of the nodes asked holds a host entry of its own for
+        # the address - which is the ordinary state anywhere but the Controller
+        # whose port the host is on.
+        for sighting in self.backbone:
+            if sighting.mac:
+                seen.setdefault(sighting.mac.lower(), None)
         return tuple(seen)
 
     def health_note(self) -> str | None:
@@ -188,6 +234,21 @@ class DvrSearch:
             f"{names} {has} paired with no other DvR node (Remote: 0 out of 0), so each knows "
             f"only its own ports. In a working domain one node answers for all of them - this "
             f"one is not distributing"
+        )
+
+    def owner_note(self) -> str | None:
+        """Whose port to go and look at, when the search itself found only a direction.
+
+        Said only when no row named a port here: when one did, the answer is
+        already a place and repeating the owner adds nothing.
+        """
+        if not self.owners or any(hit.is_location for hit in self.hits):
+            return None
+        names = ", ".join(sorted(self.owners))
+        is_are = "is" if len(self.owners) == 1 else "are"
+        return (
+            f"the backbone says {names} {is_are} advertising it, which is the node that "
+            f"learned it on its own port - ask it for the port"
         )
 
     def caveat(self) -> str | None:
@@ -234,6 +295,17 @@ def _hit(device: str, entry: Any) -> DvrHit:
         domain_id=getattr(entry, "domain_id", None),
         entry_type=(getattr(entry, "entry_type", "") or "").upper(),
         owned_here=bool(getattr(entry, "owned_here", False)),
+    )
+
+
+def _sighting(device: str, entry: Any) -> BackboneSighting:
+    return BackboneSighting(
+        device=device,
+        address=getattr(entry, "address", "") or "",
+        mac=(getattr(entry, "mac_address", "") or "").lower(),
+        l2_isid=getattr(entry, "l2_isid", None),
+        adv_controller=getattr(entry, "adv_controller", None),
+        next_hop=getattr(entry, "next_hop", None),
     )
 
 
@@ -308,6 +380,7 @@ def member_names(facts_by_device: dict[str, Facts]) -> set[str]:
 def search(facts_by_device: dict[str, Facts], address: str, unread: tuple[str, ...]) -> DvrSearch:
     """Ask every DvR node that was read, and say what was left unasked."""
     hits: list[DvrHit] = []
+    backbone: list[BackboneSighting] = []
     asked: list[str] = []
     whole: list[str] = []
     alone: list[str] = []
@@ -322,6 +395,9 @@ def search(facts_by_device: dict[str, Facts], address: str, unread: tuple[str, .
         for entry in facts.records(COMMAND):
             if (getattr(entry, "address", "") or "") == address:
                 hits.append(_hit(device, entry))
+        for entry in facts.records(BACKBONE):
+            if (getattr(entry, "address", "") or "") == address:
+                backbone.append(_sighting(device, entry))
 
     # A node's `next_hop` is a system name as the SWITCH spells it, which is
     # not the name the inventory uses for it - here the captures are keyed
@@ -330,12 +406,15 @@ def search(facts_by_device: dict[str, Facts], address: str, unread: tuple[str, .
     # pointer to somewhere nobody asked. `show dvr members` is the translation:
     # each node names at least itself there, in the switch's own spelling.
     known = set(facts_by_device) | set(unread) | member_names(facts_by_device)
+    pointers = [(hit.next_hop or "").strip() for hit in hits]
+    # An advertising Controller counts the same way, and is the stronger
+    # pointer of the two: a next hop may be a backbone node that merely passes
+    # the entry on, while this is the node that holds the host.
+    pointers += [(sighting.adv_controller or "").strip() for sighting in backbone]
     named = {
         hop
-        for hit in hits
-        if (hop := (hit.next_hop or "").strip())
-        and hop not in known
-        and not hop.startswith("0.")  # a nickname, not a host name
+        for hop in pointers
+        if hop and hop not in known and not hop.startswith("0.")  # a nickname, not a host name
     }
     return DvrSearch(
         address=address,
@@ -348,4 +427,5 @@ def search(facts_by_device: dict[str, Facts], address: str, unread: tuple[str, .
         domain_size=domain_size(facts_by_device),
         authoritative=tuple(whole),
         islands=tuple(alone),
+        backbone=tuple(backbone),
     )

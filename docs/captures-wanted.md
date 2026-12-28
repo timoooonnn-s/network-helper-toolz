@@ -249,6 +249,8 @@ the node owning the host:
 show dvr members
 show dvr host-entries
 show dvr backbone-members
+show dvr backbone-entries
+show dvr routes
 ```
 
 What is needed from them, and why:
@@ -258,6 +260,8 @@ What is needed from them, and why:
 | `show dvr members` with `<n> out of <n>` | the signal that one node can answer for the domain, so `nh where` reads one switch and stops. Currently only the failing form has ever been seen |
 | `show dvr host-entries` with `Remote:` greater than zero | a real **distributed** row. This is the one that matters: a peer's host is `DYNAMIC` too, and its `PORT` is this node's own uplink. The rule that only `NEXT HOP == the answering node` means a real port is written from the documentation and a reconstruction, not from output |
 | A row whose `NEXT HOP` is some other node | to confirm the spelling of the name, which `nh where` compares against |
+| `show dvr backbone-entries` with an `ADV-CONTROLLER` that is NOT the `NEXT HOP` | the one case that column exists for: an entry relayed through a backbone node. Both real captures name the answering node in both columns, so the difference - which is what stops `nh where` sending someone to a BCB with no host on it - is covered only by `tests/reconstructed/` |
+| `show dvr routes` from a Controller with SEVERAL subnets | the `interfaces advertised` check compares every enabled DvR interface against this table. Both real captures have exactly one subnet and advertise it, so the check has never seen a node where some are advertised and some are not - the finding it exists for |
 
 Also useful, if a Leaf is reachable: the same three from a **Leaf**, to confirm
 whether a Leaf holds the domain's entries or only a path to its Controllers.

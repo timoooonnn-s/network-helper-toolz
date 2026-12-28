@@ -234,6 +234,53 @@ RESULT: PASS - 31 check(s) on 5 switch(es), 18 not checked and accepted (--allow
 It is on `nh health`, `nh preflight` and `nh verify`, because all three can skip
 a check and all three print that advice.
 
+### On a DvR Controller
+
+The `dvr` group is four checks, and on a real Controller pair three of them
+pass and one does not. `-v` shows the passes:
+
+```text
+$ nh health -i examples/docs-inventory.yaml --offline examples/offline --site dc2 -d dc2-ctrl-1 --no-log -v
+
+nh health · pre-change health
+2026-12-28T08:51:44+00:00 · 1 switch(es) · 13 check(s) · 3 pass · 1 fail · 9 skip
+
+FAIL  dc2-ctrl-1  (1 failed, 0 warned, 3 passed of 13)
+    FAIL  dvr     domain resolved        this node has resolved 1 of the 2 member(s) its DvR domain declares - it has not paired with the rest, so anything it reports about DvR hosts or routes covers only its own ports
+    ...
+    ok    dvr     backbone resolved      all 1 DvR node(s) of this area are resolved
+    ok    dvr     instance state         DvR Controller in domain 1, up
+    ok    dvr     interfaces advertised  all 1 DvR interface(s) are advertised to the domain
+
+RESULT: FAIL - 1 of 13 check(s) failed on 1 of 1 switch(es)
+```
+
+Two of those are worth reading twice.
+
+**`backbone resolved` passes while `domain resolved` fails**, and both are
+right. They count different things: `show dvr backbone-members` counts the
+nodes of this switch's own *area* and finds all of them, while
+`show dvr members` counts the *domain's* declared membership and finds one of
+two. A node can have resolved its whole area and still be missing a domain
+member, so the area count is reported beside the domain count and never
+instead of it. Judging membership by the area count alone passes a Controller
+that has paired with nobody - which is exactly what these two are.
+
+**`interfaces advertised`** compares two commands that nothing else here
+compares: `show dvr interfaces`, the subnets this node is configured to route
+for, against `show dvr routes`, the ones it actually distributes. An enabled
+interface missing from the routes is a subnet no Leaf in the domain will learn,
+while the interface itself is up, has its gateway address, and reads as healthy
+in every other check. The two tables also spell the same subnet differently -
+the interface carries the switch's own address in it (`10.10.40.252`) and the
+route carries the network (`10.10.40.0`) - so they are compared as networks.
+Comparing the printed addresses finds nothing in common and reports every
+healthy Controller in the estate as advertising nothing.
+
+The per-host DvR tables - `host-entries`, `database`, `backbone-entries` -
+are **not** in this sweep. They carry a row per host in the domain, and they
+are searched one address at a time by [`nh where`](#nh-where).
+
 ---
 
 ## `nh preflight`
@@ -521,6 +568,25 @@ exactly like "that host does not exist", and acting on it means walking to a
 patch panel that never had the device. The two notes separate the two problems,
 because "select more switches" is the wrong advice when DvR distribution is the
 thing that is down.
+
+#### Who learned the host, as against which way it is
+
+`show dvr backbone-entries` is read alongside the host table, and it answers a
+question the host table cannot. A host entry gives a `NEXT HOP`; on an entry
+that was relayed, that is the node the path goes **through**, which in a domain
+with a BCB between its Controllers is a backbone switch with no host on it at
+all. The backbone table gives the `ADV-CONTROLLER`: the node that learned the
+host on its own UNI port and advertised it. When the search finds only a
+direction, `nh where` prints that name and says to ask it for the port.
+
+It is also the only source of a MAC when none of the nodes asked holds a host
+entry of its own for the address, which is the ordinary state anywhere but the
+one Controller whose port the host is on.
+
+In the captures above both Controllers name themselves, because neither has
+paired with anything - so the case the column exists for has no real output
+here. `docs/captures-wanted.md` asks for it; until then it is covered by
+`tests/reconstructed/`, which is kept apart from the real captures on purpose.
 
 ### Without DvR
 

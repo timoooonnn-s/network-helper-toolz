@@ -450,7 +450,7 @@ unpacks cleanly and dies on `ImportError` at the target.
 
 ```bash
 pip install -e '.[dev]'
-python -m pytest        # 469 tests, fully offline, no SSH stack needed
+python -m pytest        # 479 tests, fully offline, no SSH stack needed
 ruff check . && ruff format --check .
 mypy                    # strict on src/
 ```

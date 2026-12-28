@@ -1,0 +1,9 @@
+                                                                 DVR Backbone-Entries
+                HOST                L3VSN      L2VSN      DOMAIN
+IP-ADDRESS      MAC-ADDRESS         ISID       ISID       ID      ADV-CONTROLLER                NEXT HOP                       AREA       AREA-NAME
+------------------------------------------------------------------------------------------------------------------------------------------------------
+10.10.40.2      00:50:79:66:68:07   0          20040      1       fe-02                         fe-02                          HOME
+10.20.30.41     00:50:79:66:68:aa   0          20203      2       dc2-ctrl-01                   dc1-bcb-01                     2          dc2-south
+
+Home:   1 out of 1 Total Num of DVR Backbone Routes displayed
+Remote: 1 out of 1 Total Num of DVR Backbone Routes displayed

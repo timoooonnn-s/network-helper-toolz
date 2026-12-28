@@ -90,9 +90,9 @@ GROUPS: dict[str, tuple[Ask, ...]] = {
     "optics": (Ask("show pluggable-optical-modules config", "optics", absent_ok=True),),
     # DvR. `show dvr` answers on every switch - with `There is no DVR instance.`
     # on the many that have none - so it is the cheapest way to learn whether
-    # any of the rest means anything here. The domain's own tables
-    # (`interfaces`, `host-entries`, `members`) are not asked for by default:
-    # they are per-host and belong to `nh where`, not to a health sweep.
+    # any of the rest means anything here. The per-HOST tables (`host-entries`,
+    # `database`, `backbone-entries`) are not asked for here: they carry a row
+    # per host in the domain and are searched per address by `nh where`.
     "dvr": (
         Ask("show dvr", "dvr", absent_ok=True),
         # The domain's own membership count, and the authority on it. The
@@ -103,6 +103,15 @@ GROUPS: dict[str, tuple[Ask, ...]] = {
         # half its domain.
         Ask("show dvr members", "dvr", absent_ok=True),
         Ask("show dvr backbone-members", "dvr", absent_ok=True),
+        # The configuration side and the advertised side of the same subnets.
+        # Both are per-SUBNET and bounded - one row per DvR interface - unlike
+        # `host-entries` and `database`, which carry a row per host and belong
+        # to `nh where`. Together they answer the one question neither answers
+        # alone: an interface that is enabled and not in the routes table is a
+        # subnet the Leaves will not learn, while the interface itself is up,
+        # has its gateway, and passes every other check in this sweep.
+        Ask("show dvr interfaces", "dvr", absent_ok=True),
+        Ask("show dvr routes", "dvr", absent_ok=True),
     ),
 }
 

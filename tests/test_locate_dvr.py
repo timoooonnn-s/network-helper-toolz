@@ -21,7 +21,13 @@ import pytest
 from nethelp.core.facts import Facts
 from nethelp.core.runners import RunnerFactory
 from nethelp.tools.locate import dvr
-from nethelp.tools.locate.cli import ARP_ASK, ASKS, DVR_ASK, DVR_MEMBERS_ASK
+from nethelp.tools.locate.cli import (
+    ARP_ASK,
+    ASKS,
+    DVR_ASK,
+    DVR_BACKBONE_ASK,
+    DVR_MEMBERS_ASK,
+)
 from nethelp.tools.locate.trace import Trace
 
 from .conftest import read_asks
@@ -33,7 +39,7 @@ OWN_HOST = {CONTROLLERS[0]: "10.10.40.1", CONTROLLERS[1]: "10.10.40.2"}
 
 @pytest.fixture(scope="session")
 def controllers(factory: RunnerFactory) -> dict[str, Facts]:
-    asks = [*ASKS, DVR_ASK, DVR_MEMBERS_ASK, ARP_ASK]
+    asks = [*ASKS, DVR_ASK, DVR_MEMBERS_ASK, DVR_BACKBONE_ASK, ARP_ASK]
     return {name: read_asks(name, factory, asks) for name in CONTROLLERS}
 
 
@@ -211,3 +217,69 @@ def test_the_footer_counts_are_read(controllers: dict[str, Facts]) -> None:
     assert {r.home_total for r in rows} == {2}
     members = [m for f in controllers.values() for m in f.records(dvr.MEMBERS)]
     assert {(m.resolved_here, m.declared_total) for m in members} == {(1, 2)}
+
+
+# --- the backbone table: who learned the host, not which way it is ----------
+
+
+def paired() -> Facts:
+    """The paired Controller, read with the backbone table as well."""
+    runner = RunnerFactory("offline", capture_root=RECONSTRUCTED)
+    return read_asks("fe-paired-01", runner, [DVR_ASK, DVR_MEMBERS_ASK, DVR_BACKBONE_ASK])
+
+
+def test_the_backbone_names_the_controller_that_learned_the_host() -> None:
+    """The host entry on this node says `NEXT HOP fe-02` and `PORT 1/1`, where
+    1/1 is this node's own uplink - a direction. The backbone table says fe-02
+    advertised it, which is the node with it on a port."""
+    found = dvr.search({"fe-paired-01": paired()}, "10.10.40.2", ())
+    assert found.owners == ("fe-02",)
+    note = found.owner_note()
+    assert note is not None
+    assert "fe-02" in note
+    assert "ask it for the port" in note
+
+
+def test_the_owner_is_not_repeated_once_a_row_names_a_port(
+    controllers: dict[str, Facts],
+) -> None:
+    """On the real fe-01, 10.10.40.1 sits on its own 1/4 and the backbone names
+    fe-01 as the advertiser - the same node. The answer is already a place, so
+    repeating "ask fe-01 for the port" adds a line and no information."""
+    found = dvr.search(controllers, "10.10.40.1", ())
+    assert any(hit.is_location for hit in found.hits)
+    assert found.owners == ("fe-01",)
+    assert found.owner_note() is None
+
+
+def test_a_relayed_entry_names_the_controller_and_not_the_path() -> None:
+    """The case the ADV-CONTROLLER column exists for, which no real capture has.
+
+    dc2-ctrl-01 learned the host; dc1-bcb-01 is only the backbone node the entry
+    came through. The host table's NEXT HOP would send someone to the BCB, which
+    has no host on it. The owner is also recorded as a node that was never asked
+    - `complete` stays True here only because this node has resolved its own
+    whole domain, and it did find the address rather than failing to.
+    """
+    found = dvr.search({"fe-paired-01": paired()}, "10.20.30.41", ())
+    assert found.owners == ("dc2-ctrl-01",)
+    assert "dc2-ctrl-01" in found.elsewhere
+    note = found.owner_note()
+    assert note is not None
+    assert "dc2-ctrl-01" in note
+    assert "dc1-bcb-01" not in note
+
+
+def test_the_backbone_next_hop_is_not_treated_as_a_node_to_ask() -> None:
+    """dc1-bcb-01 is on the path and holds nothing. Counting it as unasked
+    would make every relayed entry report a backbone node as a place to look."""
+    found = dvr.search({"fe-paired-01": paired()}, "10.20.30.41", ())
+    assert "dc1-bcb-01" not in found.elsewhere
+
+
+def test_the_backbone_supplies_a_mac_the_host_table_does_not_have() -> None:
+    """The address has no host entry on this node at all, so without the
+    backbone row `nh where` would have no MAC to trace and would stop here."""
+    found = dvr.search({"fe-paired-01": paired()}, "10.20.30.41", ())
+    assert found.hits == ()
+    assert found.macs == ("00:50:79:66:68:aa",)

@@ -184,6 +184,37 @@ class Facts:
         return self.records("show dvr backbone-members")
 
     @property
+    def dvr_interfaces(self) -> tuple[Any, ...]:
+        """`show dvr interfaces` -> the subnets this node routes for.
+
+        A Controller's own statement of which L2 I-SID carries which VLAN, and
+        the configuration side of the pair with `dvr_routes`: this says what is
+        configured, that says what the Leaves will learn.
+        """
+        return self.records("show dvr interfaces")
+
+    @property
+    def dvr_routes(self) -> tuple[Any, ...]:
+        """`show dvr routes` -> the subnet routes this node ADVERTISES.
+
+        Not what it holds - that is `show dvr database`, which carries a /32 per
+        host and is asked for per address by `nh where`, not in a sweep. A DvR
+        interface that is enabled and absent from here is a subnet no Leaf will
+        learn, and nothing on the interface itself says so.
+        """
+        return self.records("show dvr routes")
+
+    @property
+    def dvr_backbone_entries(self) -> tuple[Any, ...]:
+        """`show dvr backbone-entries` -> host entries carried over the backbone.
+
+        Each row names the Controller that advertised the host, which is the one
+        command that answers "which switch has it" without asking every node.
+        Per-host, so `nh where` asks for it and a health sweep does not.
+        """
+        return self.records("show dvr backbone-entries")
+
+    @property
     def vlacp_global(self) -> Any | None:
         """`show vlacp` -> the switch-wide VLACP settings, or None."""
         return self.one("show vlacp")

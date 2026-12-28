@@ -10,7 +10,7 @@ from nethelp.core.model import Status
 from nethelp.core.runners import RunnerFactory
 from nethelp.tools.statecheck.health import health_device, health_fabric
 
-from .conftest import CAPTURES, FABRIC4, LAB, read
+from .conftest import CAPTURES, DVR4, FABRIC4, LAB, read
 
 
 def by_check(findings, group: str, check: str):
@@ -407,3 +407,84 @@ def test_with_vlacp_on_globally_the_per_port_check_still_fires(
     assert port_findings[0].status is Status.FAIL
     assert port_findings[0].subject == "1/1"
     assert "far end is not answering" in port_findings[0].detail
+
+
+# --- DvR: configured against advertised --------------------------------------
+
+
+def test_an_advertised_dvr_interface_passes(dvr4: Facts) -> None:
+    """Both Controllers route for 10.10.40.0/24 and both advertise it.
+
+    The PASS is only reachable because the two tables are compared as networks:
+    `show dvr interfaces` prints the switch's own address in the subnet
+    (10.10.40.252) and `show dvr routes` prints the network (10.10.40.0).
+    Comparing the printed addresses finds nothing in common, and every healthy
+    Controller in the estate reads as not advertising anything.
+    """
+    out = health_device(dvr4)
+    advertised = [f for f in out if f.group == "dvr" and f.check == "advertised"]
+    assert len(advertised) == 1
+    assert advertised[0].status is Status.PASS
+    assert advertised[0].command == "show dvr routes"
+    assert "all 1 DvR interface(s)" in advertised[0].detail
+
+
+def test_a_dvr_interface_that_is_not_advertised_fails(
+    factory: RunnerFactory, tmp_path: Path
+) -> None:
+    """The finding this rule exists for, and one nothing else here would make.
+
+    The interface is up, enabled, has its gateway address and passes every
+    other DvR rule; it is simply not in the routes the node distributes, so no
+    Leaf in the domain learns the subnet. Produced by moving the route to
+    another prefix, which is what a mistyped or withdrawn route looks like.
+    """
+    capture = tmp_path / DVR4[0]
+    shutil.copytree(CAPTURES / DVR4[0], capture)
+    routes = capture / "show_dvr_routes.txt"
+    routes.write_text(
+        routes.read_text().replace("10.10.40.0      255.255.255.0", "10.10.99.0      255.255.255.0")
+    )
+    facts = read(DVR4[0], RunnerFactory("offline", capture_root=tmp_path))
+    out = health_device(facts)
+
+    advertised = [f for f in out if f.check == "advertised"]
+    assert len(advertised) == 1
+    assert advertised[0].status is Status.FAIL
+    assert "10.10.40.0/255.255.255.0" in advertised[0].detail
+    assert "I-SID 20040" in advertised[0].detail
+    assert advertised[0].expected == "1 advertised"
+    assert advertised[0].actual == "0 advertised"
+
+
+def test_a_disabled_dvr_interface_is_not_expected_to_be_advertised(
+    factory: RunnerFactory, tmp_path: Path
+) -> None:
+    """An interface the operator turned off is not a fault, and reporting it as
+    one would make the rule useless on any node with a prepared subnet."""
+    capture = tmp_path / DVR4[0]
+    shutil.copytree(CAPTURES / DVR4[0], capture)
+    interfaces = capture / "show_dvr_interfaces.txt"
+    interfaces.write_text(
+        interfaces.read_text().replace("enable       disable", "disable      disable")
+    )
+    facts = read(DVR4[0], RunnerFactory("offline", capture_root=tmp_path))
+
+    assert [f for f in health_device(facts) if f.check == "advertised"] == []
+
+
+def test_an_unreadable_routes_table_on_a_dvr_node_is_a_skip(
+    factory: RunnerFactory, tmp_path: Path
+) -> None:
+    """Not a pass. A node whose routes could not be read has a domain whose
+    subnets nobody checked, which is the gap this whole branch is about."""
+    capture = tmp_path / DVR4[0]
+    shutil.copytree(CAPTURES / DVR4[0], capture)
+    (capture / "show_dvr_routes.txt").unlink()
+    facts = read(DVR4[0], RunnerFactory("offline", capture_root=tmp_path))
+    out = health_device(facts)
+
+    advertised = [f for f in out if f.check == "advertised"]
+    assert len(advertised) == 1
+    assert advertised[0].status is Status.SKIP
+    assert "not checked: show dvr routes" in advertised[0].detail

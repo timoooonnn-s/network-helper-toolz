@@ -38,6 +38,11 @@ KEYS: dict[str, tuple[str, ...]] = {
     # started or stopped being resolved.
     "dvr_members": ("system_name",),
     "dvr_backbone_members": ("system_name",),
+    "dvr_interfaces": ("address",),
+    # A route is identified by its prefix, both halves: two routes to the same
+    # destination with different masks are two routes, and keying on the
+    # destination alone would report one of them as a change to the other.
+    "dvr_routes": ("destination", "mask"),
     "lacp_aggregators": ("mlt_id",),
     "lldp_neighbors": ("local_port", "port_id"),
     "isis_adjacencies": ("interface",),

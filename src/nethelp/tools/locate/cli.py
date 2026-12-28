@@ -82,6 +82,9 @@ DVR_ASK = Ask(dvr.COMMAND, "dvr", absent_ok=True)
 #: Asked with it: without the domain's own member count, asking one node of a
 #: two-node domain is indistinguishable from asking all of it.
 DVR_MEMBERS_ASK = Ask(dvr.MEMBERS, "dvr", absent_ok=True)
+#: And the backbone's own host table, which names the Controller that learned
+#: the host rather than the direction towards it.
+DVR_BACKBONE_ASK = Ask(dvr.BACKBONE, "dvr", absent_ok=True)
 
 
 def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -212,7 +215,7 @@ def run_where(args: argparse.Namespace) -> int:
     if not supported:
         sys.exit("no VOSS switches in the selection; nothing can be read")
 
-    asks = list(ASKS) + ([DVR_ASK, DVR_MEMBERS_ASK, ARP_ASK] if ips else [])
+    asks = list(ASKS) + ([DVR_ASK, DVR_MEMBERS_ASK, DVR_BACKBONE_ASK, ARP_ASK] if ips else [])
     factory = resolve_factory(args)
 
     log = None if args.no_log else RunLog(args.runs_dir, "where", items[0])
@@ -319,6 +322,11 @@ def run_where(args: argparse.Namespace) -> int:
         health = trace.dvr.health_note() if trace.dvr is not None else None
         if health:
             print(f"                note: {health}")
+        # Whose port to go and look at, when what was found is a direction. Not
+        # printed when a row already named a port: then the answer is a place.
+        owner = trace.dvr.owner_note() if trace.dvr is not None else None
+        if owner:
+            print(f"                note: {owner}")
         shown = (
             sorted(trace.sightings, key=_row_sort)
             if args.all
