@@ -138,6 +138,101 @@ class Facts:
         return self.records("show lacp interface")
 
     @property
+    def vlacp_ports(self) -> tuple[Any, ...]:
+        """`show vlacp interface` -> one record per port, both tables merged.
+
+        VLACP is the only thing on a Fabric Engine switch that detects a link
+        which is up at the PHY and carries nothing end to end - a path through a
+        transport network or a media converter, where both ends see light from
+        the box in front of them. LACP says the bundle negotiated; VLACP says
+        the path is really there.
+        """
+        return self.records("show vlacp interface")
+
+    @property
+    def dvr_summary(self) -> Any | None:
+        """`show dvr` -> this switch's own DvR instance, or None.
+
+        None has two meanings here and the caller has to separate them. A
+        switch with no DvR instance prints one line saying so: the command was
+        read, the answer is "none", and `gaps` holds nothing. A switch whose
+        `show dvr` could not be read leaves a gap behind. "This is not a DvR
+        node" and "nobody asked it" are not the same statement.
+        """
+        return self.one("show dvr")
+
+    @property
+    def dvr_members(self) -> tuple[Any, ...]:
+        """`show dvr members` -> the members of this node's own DvR domain.
+
+        Every row repeats `declared_total`, the domain's own count, which is
+        the number to compare against - never `len(records)`. A node lists only
+        the members it has resolved, so a Controller that has paired with
+        nobody prints `1 out of 2` and names only itself.
+        """
+        return self.records("show dvr members")
+
+    @property
+    def dvr_backbone_members(self) -> tuple[Any, ...]:
+        """`show dvr backbone-members` -> the DvR nodes the backbone carries.
+
+        Each row is one node of some DvR domain reachable over the fabric, and
+        every row repeats the two footers: how many of its own area this node
+        has resolved, and how many it believes there are. The row count is not
+        the membership.
+        """
+        return self.records("show dvr backbone-members")
+
+    @property
+    def dvr_interfaces(self) -> tuple[Any, ...]:
+        """`show dvr interfaces` -> the subnets this node routes for.
+
+        A Controller's own statement of which L2 I-SID carries which VLAN, and
+        the configuration side of the pair with `dvr_routes`: this says what is
+        configured, that says what the Leaves will learn.
+        """
+        return self.records("show dvr interfaces")
+
+    @property
+    def dvr_routes(self) -> tuple[Any, ...]:
+        """`show dvr routes` -> the subnet routes this node ADVERTISES.
+
+        Not what it holds - that is `show dvr database`, which carries a /32 per
+        host and is asked for per address by `nh where`, not in a sweep. A DvR
+        interface that is enabled and absent from here is a subnet no Leaf will
+        learn, and nothing on the interface itself says so.
+        """
+        return self.records("show dvr routes")
+
+    @property
+    def dvr_backbone_entries(self) -> tuple[Any, ...]:
+        """`show dvr backbone-entries` -> host entries carried over the backbone.
+
+        Each row names the Controller that advertised the host, which is the one
+        command that answers "which switch has it" without asking every node.
+        Per-host, so `nh where` asks for it and a health sweep does not.
+        """
+        return self.records("show dvr backbone-entries")
+
+    @property
+    def vlacp_global(self) -> Any | None:
+        """`show vlacp` -> the switch-wide VLACP settings, or None."""
+        return self.one("show vlacp")
+
+    @property
+    def port_errors(self) -> tuple[Any, ...]:
+        """`show interfaces gigabitEthernet error` -> one record per port."""
+        return self.records("show interfaces gigabitEthernet error")
+
+    @property
+    def optics(self) -> Any | None:
+        """`show pluggable-optical-modules config` -> the DDM settings, or None.
+
+        One record for the switch, not per port: these are global settings.
+        """
+        return self.one("show pluggable-optical-modules config")
+
+    @property
     def lacp_aggregators(self) -> tuple[Any, ...]:
         """The aggregator tables of `show lacp interface`.
 
@@ -223,7 +318,19 @@ class Facts:
 
     @property
     def spbm_nicknames(self) -> tuple[Any, ...]:
+        """Every node's nickname as this one sees it - the whole fabric, not self."""
         return self.records("show isis spbm nick-name")
+
+    @property
+    def spbm_instance(self) -> Any | None:
+        """`show isis spbm` -> this switch's own SPBM instance.
+
+        The authority for "what is *my* nickname". The I-SID table also prints a
+        nickname per row, but only for nodes that advertise a service, so
+        deriving the local nickname from it fails on a switch that has none -
+        and attributes the answer to the wrong command.
+        """
+        return self.one("show isis spbm")
 
     @property
     def ip_interfaces(self) -> tuple[Any, ...]:

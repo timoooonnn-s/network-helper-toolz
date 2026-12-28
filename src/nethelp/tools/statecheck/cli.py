@@ -250,6 +250,25 @@ def _finish(
     return result.exit_code
 
 
+def _harvest_parse_warnings(result: RunResult, facts: dict[str, Facts]) -> None:
+    """Copy each device's parse warnings onto its result, after every check has run.
+
+    `Facts.records()` parses on first access and records a warning there, so
+    this has to happen *last*. Harvesting it right after the per-device checks
+    missed every command only a cross-device rule reads - `show isis spbm
+    nick-name` is read by `health_fabric` alone, so a short parse of the
+    nickname table was collected into a list nobody looked at again.
+
+    A short parse matters more than it sounds: the records that did parse are
+    still true, but a table missing three rows and a switch missing three rows
+    look identical to every check downstream.
+    """
+    for device in result.devices:
+        device_facts = facts.get(device.device)
+        if device_facts is not None:
+            device.warnings += device_facts.parse_warnings
+
+
 def run_health(args: argparse.Namespace) -> int:
     captures, facts, log = _read(args, "health", "")
     result = RunResult(
@@ -264,7 +283,6 @@ def run_health(args: argparse.Namespace) -> int:
         )
         if capture.reachable:
             device.findings = health_device(facts[capture.name])
-            device.warnings += facts[capture.name].parse_warnings
         result.devices.append(device)
 
     for finding in health_fabric(facts):
@@ -276,6 +294,7 @@ def run_health(args: argparse.Namespace) -> int:
             for device in result.devices:
                 if device.device == finding.device:
                     device.findings.append(finding)
+    _harvest_parse_warnings(result, facts)
     return _finish(args=args, result=result, log=log, context={"Mode": "health sweep"})
 
 
@@ -297,7 +316,6 @@ def run_preflight(args: argparse.Namespace) -> int:
                 target_release=args.target_release,
                 min_free_mib=args.min_free_mib,
             )
-            device.warnings += facts[capture.name].parse_warnings
         result.devices.append(device)
 
     for finding in preflight_fabric(facts):
@@ -305,6 +323,7 @@ def run_preflight(args: argparse.Namespace) -> int:
             if device.device == finding.device:
                 device.findings.append(finding)
 
+    _harvest_parse_warnings(result, facts)
     return _finish(
         args=args,
         result=result,
@@ -455,7 +474,6 @@ def run_verify(args: argparse.Namespace) -> int:
         if capture.reachable:
             device.findings = verify_device(device_expect, facts[name])
             device.findings += unparsed_findings(name, facts[name])
-            device.warnings += facts[name].parse_warnings
         result.devices.append(device)
 
     extra = sorted(read_names - set(expectation.devices))
@@ -466,6 +484,7 @@ def run_verify(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
 
+    _harvest_parse_warnings(result, facts)
     context = {
         "Change": expectation.change or "-",
         "Expectation": str(args.expect),

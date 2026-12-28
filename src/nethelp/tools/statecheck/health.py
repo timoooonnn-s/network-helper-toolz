@@ -24,6 +24,7 @@ from collections.abc import Mapping
 
 from nethelp.core.conventions import check_isid
 from nethelp.core.facts import Facts, index_by
+from nethelp.core.findings import not_checked
 from nethelp.core.model import Finding, Status
 
 NO_PARTNER = "00:00:00:00:00:00"
@@ -37,6 +38,11 @@ NO_PARTNER = "00:00:00:00:00:00"
 #: flap detection would be a guess offline and a different answer live. That
 #: belongs to a tool that watches, not to one that reads once.
 RECENT_CHANGE_SECONDS = 15 * 60
+
+#: Named once because two rules read it: the MLT members and the ports
+#: themselves. An MLT rule that quietly treats "no port table" as "all members
+#: up" is worse than one that says it could not look.
+PORT_STATE_COMMAND = "show interfaces gigabitEthernet state"
 
 
 def _f(
@@ -67,6 +73,35 @@ def _ok(device: str, group: str, subject: str, check: str, detail: str, command:
     return _f(device, group, subject, check, Status.PASS, detail, command)
 
 
+def _unread(facts: Facts, command: str, group: str, subject: str, check: str) -> list[Finding]:
+    """A skip when `command` could not be read, and nothing when it simply said nothing.
+
+    The difference matters and the two look identical from inside a rule: both
+    arrive as an empty tuple. A refused or absent command means nobody looked; a
+    command that answered with an empty table means there is nothing of that
+    kind on this switch, which is not a gap.
+
+    Without this a rule whose input is missing contributes no finding at all,
+    and the sweep reports health it never established. That is how a switch with
+    a pending software commit - which will reboot it onto the previous release
+    when the timer expires - read as clean because `show software` was refused.
+    """
+    why = facts.gaps.get(command)
+    if not why:
+        return []
+    return [
+        _f(
+            facts.device,
+            group,
+            subject,
+            check,
+            Status.SKIP,
+            not_checked(command, why),
+            command,
+        )
+    ]
+
+
 # --------------------------------------------------------------------------
 # per device
 # --------------------------------------------------------------------------
@@ -79,7 +114,12 @@ def health_device(facts: Facts) -> list[Finding]:
 
     # --- software state -----------------------------------------------------
     software = facts.software
-    if software is not None:
+    if software is None:
+        # The most consequential rule in this function needs this command. A
+        # switch with an uncommitted software commit will revert on a timer, and
+        # it used to read as clean here when `show software` was refused.
+        out += _unread(facts, "show software", "system", "software", "commit")
+    else:
         pending = getattr(software, "commit_timeout_minutes", None)
         auto_commit = getattr(software, "auto_commit", None)
         if auto_commit is False and pending:
@@ -169,7 +209,7 @@ def health_device(facts: Facts) -> list[Finding]:
                 "adjacencies",
                 "all_up",
                 Status.SKIP,
-                f"not checked: {command} {facts.gaps[command]}",
+                not_checked(command, facts.gaps[command]),
                 command,
             )
         )
@@ -191,6 +231,8 @@ def health_device(facts: Facts) -> list[Finding]:
 
     # --- LACP ---------------------------------------------------------------
     command = "show lacp interface"
+    if not facts.lacp_ports:
+        out += _unread(facts, command, "lacp", "interfaces", "partner")
     for port in facts.lacp_ports:
         partner = (port.partner_oper.system_id or "").lower()
         # Only ports the switch has actually selected into an aggregator. An
@@ -227,9 +269,202 @@ def health_device(facts: Facts) -> list[Finding]:
                 )
             )
 
+    # --- VLACP ---------------------------------------------------------------
+    # The condition VLACP exists to report: configured on a port, and the far
+    # end is not answering. That is a link which is up at the PHY and carries
+    # nothing end to end - through a transport network or a media converter,
+    # both ends see light from the box in front of them and neither notices the
+    # middle has gone. Nothing else on this platform detects it.
+    #
+    # A port with VLACP disabled is not a finding. Most ports are.
+    #
+    # The global switch is read FIRST, because it changes what a per-port
+    # reading means. VLACP has two switches, and a port carrying `vlacp enable`
+    # while the global one is off runs no keepalive at all: `show vlacp
+    # interface` prints it `true/false`, which is character for character what
+    # it prints for a port whose partner has gone silent. The per-port table
+    # cannot tell those apart. One is a cable or a far end to go and look at,
+    # the other is one missing global command - so reporting the second as the
+    # first sends somebody to the wrong building.
+    vlacp_global = facts.vlacp_global
+    globally_off = vlacp_global is not None and not vlacp_global.enabled
+    configured = [vp.port for vp in facts.vlacp_ports if vp.admin_enabled]
+    if globally_off and configured:
+        out.append(
+            _f(
+                device,
+                "lacp",
+                "vlacp global",
+                "enabled",
+                Status.FAIL,
+                f"{len(configured)} port(s) carry 'vlacp enable' while VLACP is disabled "
+                f"for the switch: {', '.join(configured)}. They run no keepalive and detect "
+                "nothing, and the per-port table reports them exactly as it reports a port "
+                "whose partner has gone silent",
+                "show vlacp",
+                "enabled",
+                "disabled",
+            )
+        )
+    elif globally_off:
+        out.append(
+            _ok(device, "lacp", "vlacp global", "enabled", "VLACP is off and unused", "show vlacp")
+        )
+    out += _unread(facts, "show vlacp", "lacp", "vlacp global", "enabled")
+
+    command = "show vlacp interface"
+    for vp in facts.vlacp_ports:
+        # Said once above, against the global setting, rather than once per port
+        # with a reason that is not true.
+        if globally_off:
+            break
+        if vp.enabled_but_down:
+            out.append(
+                _f(
+                    device,
+                    "lacp",
+                    vp.port,
+                    "vlacp",
+                    Status.FAIL,
+                    f"VLACP is configured on {vp.port} and the far end is not answering "
+                    f"(port state {vp.port_state}) - the link is up but carries nothing "
+                    "end to end, which no other check on this switch can see",
+                    command,
+                    "up",
+                    vp.port_state,
+                )
+            )
+        elif vp.admin_enabled and vp.total_flaps:
+            out.append(
+                _f(
+                    device,
+                    "lacp",
+                    vp.port,
+                    "vlacp_flaps",
+                    Status.WARN,
+                    f"VLACP on {vp.port} is up now but has flapped {vp.total_flaps} time(s)"
+                    + (f", last at {vp.last_flap}" if vp.last_flap else "")
+                    + " - the path has been intermittent",
+                    command,
+                    "no flaps",
+                    f"{vp.total_flaps} flaps",
+                )
+            )
+
+    # --- error counters ------------------------------------------------------
+    # A port can be up, aggregating and still be corrupting frames. On VOSS the
+    # CRC count is printed under ERROR FCS - there is no column called CRC - and
+    # a rising FCS count is the difference between "the link is up" and "the
+    # link works". This is the number somebody wants when a change is blamed for
+    # loss that predates it.
+    #
+    # Discards and rate-limit drops are deliberately not counted as faults: a
+    # rate-limit drop is policy working, and a discard can be a full buffer on a
+    # healthy port. `PortErrors.errors` sums the physical counters only.
+    command = "show interfaces gigabitEthernet error"
+    dirty = [p for p in facts.port_errors if not p.clean]
+    for p in dirty:
+        parts = [
+            f"{name.replace('_', ' ')} {value:,}"
+            for name, value in (
+                ("FCS/CRC", p.fcs),
+                ("alignment", p.align),
+                ("frames_too_long", p.frames_too_long),
+                ("frames_too_short", p.frames_too_short),
+                ("link_failures", p.link_failures),
+                ("carrier_errors", p.carrier_errors),
+            )
+            if value
+        ]
+        out.append(
+            _f(
+                device,
+                "ports",
+                p.port,
+                "errors",
+                Status.WARN,
+                f"{p.port} has counted {p.errors:,} physical error(s): {', '.join(parts)}"
+                " - a counter is cumulative since it was last cleared, so compare two "
+                "reads before blaming a change",
+                command,
+                "no errors",
+                f"{p.errors:,}",
+            )
+        )
+
+    # --- optics / DDM --------------------------------------------------------
+    # Every switch leaves the factory with DDM traps *enabled* and DDM
+    # monitoring *disabled*, which reads as "optical alerting is on" to anybody
+    # who checks only `ddm-traps-send`. Nothing is watching the optics, so no
+    # trap will ever be sent. It is the default state of the whole estate.
+    command = "show pluggable-optical-modules config"
+    optics = facts.optics
+    if optics is not None:
+        if optics.traps_send and not optics.monitoring:
+            out.append(
+                _f(
+                    device,
+                    "optics",
+                    "ddm",
+                    "monitoring",
+                    Status.WARN,
+                    "DDM traps are enabled but DDM monitoring is off, so no optical trap can "
+                    "ever be sent - reading `ddm-traps-send` alone says alerting is on. This "
+                    "is the factory default, not a mistake somebody made.",
+                    command,
+                    "monitoring on",
+                    "monitoring off",
+                )
+            )
+        elif optics.traps_will_arrive:
+            out.append(
+                _ok(
+                    device,
+                    "optics",
+                    "ddm",
+                    "monitoring",
+                    "DDM is watching optics and can send a trap",
+                    command,
+                )
+            )
+    elif facts.gaps.get(command):
+        out.append(
+            _f(
+                device,
+                "optics",
+                "ddm",
+                "monitoring",
+                Status.SKIP,
+                not_checked(command, facts.gaps[command]),
+                command,
+            )
+        )
+
     # --- MLT and vIST --------------------------------------------------------
     command = "show mlt"
     states = index_by(facts.port_states, "port")
+    if facts.mlts and not states:
+        # One finding, not one per MLT. Without the port table no member of any
+        # MLT can be judged, and the reason is the same sentence every time -
+        # eight copies of it on a leaf with eight MLTs buries everything else,
+        # which is the argument the I-SID rule below already makes.
+        #
+        # This used to default a member with no row to `up`, so a run that could
+        # not read the port table found every MLT healthy and said nothing.
+        ids = ", ".join(str(m.mlt_id) for m in facts.mlts)
+        out.append(
+            _f(
+                device,
+                "mlt",
+                "all MLTs",
+                "members",
+                Status.SKIP,
+                f"not checked: the members of MLT {ids} cannot be judged without "
+                f"{PORT_STATE_COMMAND} "
+                + f"({facts.gaps.get(PORT_STATE_COMMAND) or 'it gave nothing'})",
+                PORT_STATE_COMMAND,
+            )
+        )
     for mlt in facts.mlts:
         subject = f"MLT {mlt.mlt_id}"
         members = tuple(mlt.members or ())
@@ -265,7 +500,25 @@ def health_device(facts: Facts) -> list[Finding]:
                 )
             )
             continue
-        down = [m for m in members if not getattr(states.get(m), "oper_up", True)]
+        if not states:
+            continue  # reported once above, for every MLT at a time
+        # A member the port table does not list at all is unknown, not up.
+        unknown = [m for m in members if m not in states]
+        down = [m for m in members if m in states and not states[m].oper_up]
+        if unknown:
+            out.append(
+                _f(
+                    device,
+                    "mlt",
+                    subject,
+                    "members",
+                    Status.SKIP,
+                    f"not checked in full: {', '.join(unknown)} of {subject} "
+                    f"{'is' if len(unknown) == 1 else 'are'} not in the port table, so "
+                    f"{'its' if len(unknown) == 1 else 'their'} state is unknown",
+                    PORT_STATE_COMMAND,
+                )
+            )
         if down and len(down) == len(members):
             out.append(
                 _f(
@@ -298,10 +551,19 @@ def health_device(facts: Facts) -> list[Finding]:
                 )
             )
 
+    command = "show virtual-ist"
     vist = facts.virtual_ist
     if vist is not None:
-        up = getattr(vist, "oper_up", None)
-        if up is False:
+        # `up` is the IST STATUS column - the operational one. `enabled` beside
+        # it is the configuration flag, and the two disagree exactly when this
+        # rule matters, so do not substitute one for the other.
+        #
+        # Read by name, not through `getattr(vist, ..., None)`: this line asked
+        # for `oper_up`, which `VirtualIst` has never had, so it read None on
+        # every switch and neither branch below could fire. A pair that was
+        # genuinely split reported nothing at all. `tests/test_record_fields.py`
+        # now pins the name.
+        if not vist.up:
             out.append(
                 _f(
                     device,
@@ -309,19 +571,38 @@ def health_device(facts: Facts) -> list[Finding]:
                     "vIST",
                     "state",
                     Status.FAIL,
-                    "the vIST to the cluster peer is down - the pair is split, and an SMLT "
+                    f"the vIST to {vist.peer_ip} is down - the pair is split, and an SMLT "
                     "change on top of this is dangerous",
-                    "show virtual-ist",
+                    command,
                     "up",
-                    "down",
+                    vist.state or "down",
                 )
             )
-        elif up:
-            out.append(_ok(device, "mlt", "vIST", "state", "vIST is up", "show virtual-ist"))
+        else:
+            out.append(
+                _ok(device, "mlt", "vIST", "state", f"vIST to {vist.peer_ip} is up", command)
+            )
+    elif facts.gaps.get(command):
+        # Refused or unreadable is not the same as "this switch is not in a
+        # pair": one is unknown, the other is fine. An empty answer from a
+        # switch that simply has no vIST stays silent.
+        out.append(
+            _f(
+                device,
+                "mlt",
+                "vIST",
+                "state",
+                Status.SKIP,
+                not_checked(command, facts.gaps[command]),
+                command,
+            )
+        )
 
     # --- ports ---------------------------------------------------------------
-    command = "show interfaces gigabitEthernet state"
+    command = PORT_STATE_COMMAND
     port_states = facts.port_states
+    if not port_states:
+        out += _unread(facts, command, "ports", "interfaces", "oper")
     if port_states:
         # Only ports bound to something: an admin-up, unpatched access port is
         # normal and reporting all 40 of them buries the two that matter.
@@ -350,6 +631,8 @@ def health_device(facts: Facts) -> list[Finding]:
     # "these do not follow the scheme", not twelve copies of the same sentence.
     # A VLAN mismatch is reported per I-SID, because each one is its own fact.
     command = "show i-sid"
+    if not facts.isids:
+        out += _unread(facts, command, "isid", "numbering", "convention")
     off_scheme: list[str] = []
     for isid in facts.isids:
         if not isinstance(isid.isid, int) or isid.isid >= 15999999:
@@ -393,6 +676,11 @@ def health_device(facts: Facts) -> list[Finding]:
 
     # --- service actually in the fabric ----------------------------------------
     spbm = facts.spbm_isids
+    if facts.isids and not spbm:
+        # "configured here but not in the IS-IS database" is one of the few
+        # findings that explains a service nobody can reach, so its absence has
+        # to be visible.
+        out += _unread(facts, "show isis spbm i-sid all", "fabric", "services", "advertised")
     if spbm and facts.isids:
         advertised = {r.isid for r in spbm if str(r.origin).lower() == "config"}
         for isid in facts.isids:
@@ -417,8 +705,13 @@ def health_device(facts: Facts) -> list[Finding]:
 
     # --- L3 ---------------------------------------------------------------------
     command = "show ip interface"
+    if not facts.ip_interfaces:
+        out += _unread(facts, command, "l3", "interfaces", "oper")
     for iface in facts.ip_interfaces:
-        if getattr(iface, "admin_enabled", None) and not getattr(iface, "oper_up", True):
+        # Direct attribute access, not `getattr(iface, "oper_up", True)`: that
+        # default made a wrong or renamed field read as a healthy interface,
+        # which is the shape of defect this module has already been bitten by.
+        if iface.admin_enabled and not iface.oper_up:
             out.append(
                 _f(
                     device,
@@ -433,6 +726,246 @@ def health_device(facts: Facts) -> list[Finding]:
                     "down",
                 )
             )
+
+    # --- DvR ---------------------------------------------------------------------
+    # Most switches in this estate are not DvR nodes, and `show dvr` says so in
+    # one line. That is an answer, so it produces no finding at all: a PASS
+    # reading "not a DvR node" on every switch of a sweep is noise, and a SKIP
+    # would be a lie - the switch was asked and it answered.
+    #
+    # A gap is different, and `_unread` covers it: a release without the command,
+    # or a refused read, leaves the DvR state of that switch unknown.
+    command = "show dvr"
+    dvr = facts.dvr_summary
+    if dvr is None:
+        out += _unread(facts, command, "dvr", "instance", "state")
+    elif dvr.up is False:
+        out.append(
+            _f(
+                device,
+                "dvr",
+                "instance",
+                "state",
+                Status.FAIL,
+                f"the DvR instance is down - this node is a {dvr.role or 'member'} of domain "
+                f"{dvr.domain_id}, and while it is down the domain's hosts are not being "
+                "served from here",
+                command,
+                "up",
+                dvr.operational_state or "down",
+            )
+        )
+    elif dvr.up is None:
+        # The instance exists and the switch printed no operational state. Not
+        # down - unknown, which is a skip and not a pass.
+        out.append(
+            _f(
+                device,
+                "dvr",
+                "instance",
+                "state",
+                Status.SKIP,
+                not_checked(command, "printed a DvR instance and no operational state for it"),
+                command,
+            )
+        )
+    else:
+        out.append(
+            _ok(
+                device,
+                "dvr",
+                "instance",
+                "state",
+                f"DvR {dvr.role or 'member'} in domain {dvr.domain_id}, up",
+                command,
+            )
+        )
+
+    # How much of its own DOMAIN this node has actually resolved, which is the
+    # question "can I trust what it says about DvR hosts". Every row repeats
+    # the footer, so the first row carries the answer; the row count does not,
+    # which is the trap. A node that has resolved part of its domain still
+    # answers host queries - for the part it can see - and sounds exactly as
+    # certain about the rest.
+    command = "show dvr members"
+    domain = facts.dvr_members
+    if dvr is not None and not domain:
+        out += _unread(facts, command, "dvr", "domain", "resolved")
+    elif domain:
+        resolved, total = domain[0].resolved_here, domain[0].declared_total
+        if resolved is not None and total is not None and resolved != total:
+            out.append(
+                _f(
+                    device,
+                    "dvr",
+                    "domain",
+                    "resolved",
+                    Status.FAIL,
+                    f"this node has resolved {resolved} of the {total} member(s) its DvR domain "
+                    "declares - it has not paired with the rest, so anything it reports about "
+                    "DvR hosts or routes covers only its own ports",
+                    command,
+                    f"{total} resolved",
+                    f"{resolved} resolved",
+                )
+            )
+        elif resolved is None or total is None:
+            out.append(
+                _f(
+                    device,
+                    "dvr",
+                    "domain",
+                    "resolved",
+                    Status.SKIP,
+                    not_checked(command, "listed DvR members and no count to judge them by"),
+                    command,
+                )
+            )
+        else:
+            out.append(
+                _ok(
+                    device,
+                    "dvr",
+                    "domain",
+                    "resolved",
+                    f"all {total} member(s) of this DvR domain are resolved",
+                    command,
+                )
+            )
+
+    # The same question asked of the backbone, which counts this node's AREA and
+    # not its domain. The two genuinely differ - a node can have resolved its
+    # whole area and still be missing a domain member - so this is reported
+    # beside the domain count rather than instead of it.
+    command = "show dvr backbone-members"
+    members = facts.dvr_backbone_members
+    if dvr is not None and not members:
+        out += _unread(facts, command, "dvr", "backbone", "resolved")
+    elif members:
+        first = members[0]
+        resolved, total = first.home_resolved, first.home_total
+        if resolved is not None and total is not None and resolved != total:
+            out.append(
+                _f(
+                    device,
+                    "dvr",
+                    "backbone",
+                    "resolved",
+                    Status.FAIL,
+                    f"this node has resolved {resolved} of the {total} DvR node(s) its own area "
+                    "advertises - anything it reports about DvR hosts or routes covers only the "
+                    "part of the domain it can see",
+                    command,
+                    f"{total} resolved",
+                    f"{resolved} resolved",
+                )
+            )
+        elif resolved is None or total is None:
+            out.append(
+                _f(
+                    device,
+                    "dvr",
+                    "backbone",
+                    "resolved",
+                    Status.SKIP,
+                    not_checked(command, "listed DvR members and no Home count to judge them by"),
+                    command,
+                )
+            )
+        else:
+            out.append(
+                _ok(
+                    device,
+                    "dvr",
+                    "backbone",
+                    "resolved",
+                    f"all {total} DvR node(s) of this area are resolved",
+                    command,
+                )
+            )
+
+    # A DvR Controller that is Up and ADVERTISES NOTHING. The Controllers hold
+    # the gateways; a Leaf is never given a Controller address and learns every
+    # subnet it routes to from this table. A Controller advertising nothing is
+    # therefore an outage for every Leaf in the domain, while `show dvr` reports
+    # Role Controller and Operational State Up and every other rule here passes.
+    #
+    # MEASURED, not reasoned about, on a live 9.4.0.0 Controller on 2026-12-28.
+    # Three states do NOT produce it, and knowing which is what keeps the check
+    # honest about what it can see:
+    #
+    #   * shutting a VSN's only access port leaves the route in place - a DvR
+    #     subnet is advertised on configuration, not on port state;
+    #   * removing the VLAN's I-SID is refused: `Error: Disable DVR on vlan
+    #     before changing or deleting i-sid`;
+    #   * turning IP Shortcuts off empties the interface table too and sets
+    #     Operational State Down, which `instance state` already reports.
+    #
+    # What DOES produce it is `no dvr enable` on the VLANs: the interfaces stay
+    # LISTED, Admin State disable, and the routes go. That is why the finding
+    # counts the listed interfaces rather than the enabled ones - filtering on
+    # `admin_enabled` first, as the first version of this check did, looks at
+    # the one state that is switched off in exactly this fault and concludes
+    # there was nothing to advertise. It then passes, silently, on a Controller
+    # that routes nothing. `tests/fixtures/...-gateways-off-...` in fabric-weft
+    # is the capture.
+    command = "show dvr routes"
+    # Read before the guard, not inside it. `Facts.records` is what puts a
+    # missing command into `gaps`, so a routes table no rule ever asked for is
+    # one `_unread` cannot report: the check would vanish instead of becoming a
+    # skip - the exact failure this branch is about.
+    dvr_routes = facts.dvr_routes
+    if dvr is not None and dvr.is_controller and dvr.up and command not in facts.gaps:
+        listed = facts.dvr_interfaces
+        if dvr_routes:
+            out.append(
+                _ok(
+                    device,
+                    "dvr",
+                    "interfaces",
+                    "advertising",
+                    f"advertises {len(dvr_routes)} subnet(s) to the domain, "
+                    f"from {len(listed)} DvR interface(s)",
+                    command,
+                )
+            )
+        elif listed:
+            off = sum(1 for i in listed if i.admin_enabled is False)
+            how = f", {off} of them administratively disabled" if off else ""
+            out.append(
+                _f(
+                    device,
+                    "dvr",
+                    "interfaces",
+                    "advertising",
+                    Status.FAIL,
+                    f"an operational DvR Controller advertising no subnet at all, while it "
+                    f"lists {len(listed)} DvR interface(s){how}. No Leaf in the domain learns "
+                    "a subnet from this node",
+                    command,
+                    "at least 1 subnet advertised",
+                    "0 advertised",
+                )
+            )
+        else:
+            out.append(
+                _f(
+                    device,
+                    "dvr",
+                    "interfaces",
+                    "advertising",
+                    Status.WARN,
+                    "an operational DvR Controller with no DvR interface configured at all, so "
+                    "it advertises nothing - a build that stopped after `dvr controller` looks "
+                    "exactly like this",
+                    command,
+                    "at least 1 DvR interface",
+                    "0",
+                )
+            )
+    if dvr is not None:
+        out += _unread(facts, "show dvr interfaces", "dvr", "interfaces", "listed")
+        out += _unread(facts, command, "dvr", "interfaces", "advertising")
     return out
 
 

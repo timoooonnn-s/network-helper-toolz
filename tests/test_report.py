@@ -111,3 +111,50 @@ def test_json_is_machine_readable_and_carries_the_verdict():
     assert doc["counts"]["fail"] == 1
     assert doc["context"]["Change"] == "CHG1"
     assert doc["devices"][0]["findings"][0]["status"] == "fail"
+
+
+# --- what -v promises --------------------------------------------------------
+
+
+def test_verbose_shows_a_pass_on_a_device_with_nothing_wrong():
+    """`-v` says "show the checks that passed, not only the rest".
+
+    It did not, for a device with no failure and no warning: the per-device
+    sections were built from the failing-or-warning devices alone, so such a
+    device appeared only in the SKIPPED roll-up, which prints skips. Its passes
+    were unreachable at any verbosity.
+
+    That is exactly the switch whose passes are the only good news - a sparse
+    capture set where one check ran and passed and eight could not run. On the
+    real 8.10 leaf the unreachable pass was its vIST being up, which is the one
+    thing that sweep established.
+    """
+    run = result(
+        finding(Status.PASS, detail="vIST to 10.41.8.10 is up"),
+        finding(Status.SKIP, detail="not checked: show software was refused"),
+    )
+    quiet = terminal(run, verbose=False)
+    loud = terminal(run, verbose=True)
+    assert "vIST to 10.41.8.10 is up" not in quiet, "non-verbose output is unchanged"
+    assert "vIST to 10.41.8.10 is up" in loud
+
+
+def test_a_device_with_nothing_wrong_is_not_labelled_fail_or_warn():
+    run = result(finding(Status.PASS), finding(Status.SKIP))
+    loud = terminal(run, verbose=True)
+    assert "ok  a" in loud
+    assert "FAIL  a" not in loud and "WARN  a" not in loud
+
+
+def test_a_skip_is_not_listed_twice_in_verbose_output():
+    """Once it is under its own device, the roll-up has nothing left to add."""
+    run = result(finding(Status.PASS), finding(Status.SKIP, detail="not checked: X was refused"))
+    loud = terminal(run, verbose=True)
+    assert loud.count("not checked: X was refused") == 1
+
+
+def test_the_skipped_rollup_still_appears_without_verbose():
+    run = result(finding(Status.PASS), finding(Status.SKIP, detail="not checked: X was refused"))
+    quiet = terminal(run, verbose=False)
+    assert "SKIPPED" in quiet
+    assert "not checked: X was refused" in quiet

@@ -20,6 +20,7 @@ from typing import Any
 
 from nethelp.core.conventions import check_isid as isid_verdict
 from nethelp.core.facts import Facts, group_by, index_by
+from nethelp.core.findings import not_checked
 from nethelp.core.model import Finding, Status
 from nethelp.tools.statecheck.expectation import DeviceExpect
 
@@ -27,6 +28,19 @@ NO_PARTNER = "00:00:00:00:00:00"
 
 
 def _state(value: bool | None) -> str:
+    """`True` -> up, `False` -> down, and `None` is neither of those.
+
+    Rendering a missing value as "down" produced a finding that read
+    "1/3 oper is down, expected down" with a FAIL beside it, because `None` is
+    not `False` to the comparison but looked like it in the text. A reader given
+    that cannot tell whether the port is down or the switch never said.
+
+    Every caller is expected to turn a `None` into a skip before reaching here -
+    a value nobody reported proves nothing either way - so this spelling is the
+    backstop that makes a missed guard visible instead of plausible.
+    """
+    if value is None:
+        return "not reported"
     return "up" if value else "down"
 
 
@@ -92,7 +106,7 @@ def _skip(device: str, group: str, subject: str, check: str, command: str, why: 
         subject,
         check,
         Status.SKIP,
-        f"not checked: {command} {why}",
+        not_checked(command, why),
         command=command,
     )
 
@@ -349,6 +363,13 @@ def mlt_oper(mlt: Any, port_states: dict[str, Any]) -> tuple[bool | None, str]:
     which rule it used, because the two are not the same guarantee.
     """
     if getattr(mlt, "lacp_enabled", False):
+        if mlt.lacp_oper_up is None:
+            # Returning (None, "LACP operational state") here reached `_skip`,
+            # which renders "not checked: {command} {why}" - so the report said
+            # "not checked: show mlt LACP operational state". The second half of
+            # this tuple is a reason on the skip path and a label on the pass
+            # path; it has to read as a reason.
+            return None, "has LACP enabled but printed no operational state for it"
         return mlt.lacp_oper_up, "LACP operational state"
     members = getattr(mlt, "members", ()) or ()
     if not members:
@@ -473,6 +494,13 @@ def check_vist(expect: DeviceExpect, facts: Facts) -> list[Finding]:
     actual = facts.virtual_ist
     if want.absent:
         if actual is None:
+            # Rule 1 of this module: an assertion that could not be evaluated is
+            # a SKIP, never a PASS. A refused or unreadable `show virtual-ist`
+            # also returns None, and asserting absence on no answer proved
+            # nothing - this branch used to call it a pass.
+            why = facts.gaps.get(command)
+            if why:
+                return [_skip(expect.name, "mlt", "vIST", "absent", command, why)]
             return [
                 _mk(
                     expect.name,
@@ -518,18 +546,16 @@ def check_vist(expect: DeviceExpect, facts: Facts) -> list[Finding]:
         ]
     out: list[Finding] = []
     if want.state is not None:
-        got = getattr(actual, "oper_up", None)
-        if got is None:
-            out.append(_skip(expect.name, "mlt", "vIST", "state", command, "printed no state"))
-        else:
-            out.append(
-                _compare(
-                    expect.name, "mlt", "vIST", "state", want.state, got, command, as_state=True
-                )
+        # `VirtualIst.up` is the IST STATUS column. This asked for `oper_up`,
+        # which the record has never had, so every run skipped with "printed no
+        # state" about a switch that printed `IST STATUS up` plainly.
+        out.append(
+            _compare(
+                expect.name, "mlt", "vIST", "state", want.state, actual.up, command, as_state=True
             )
+        )
     if want.peer is not None:
-        got_peer = getattr(actual, "peer_ip", None) or getattr(actual, "ip_address", None)
-        out.append(_compare(expect.name, "mlt", "vIST", "peer", want.peer, got_peer, command))
+        out.append(_compare(expect.name, "mlt", "vIST", "peer", want.peer, actual.peer_ip, command))
     return out
 
 
@@ -993,13 +1019,25 @@ def check_fabric(expect: DeviceExpect, facts: Facts) -> list[Finding]:
                     )
                 )
     if want.nickname is not None:
-        nick_command = "show isis spbm nick-name"
-        mine = {r.nickname for r in rows if str(r.origin).lower() == "config"}
-        got = sorted(n for n in mine if n)
+        # `show isis spbm` is this switch's own SPBM instance, and the authority
+        # for its nickname. This used to derive it from the I-SID table instead
+        # - `{r.nickname for r in rows if r.origin == "config"}` - which is the
+        # nickname of whichever node advertised each service. That is the same
+        # answer on a switch with services and *no* answer on one without, so a
+        # node with a nickname and no I-SIDs reported its nickname as
+        # unverifiable. The skip even blamed `show isis spbm nick-name`, a
+        # command this check never read, while the pass blamed the I-SID table.
+        # Rule 3 of this module: a finding names the output it came from.
+        nick_command = "show isis spbm"
+        instance = facts.spbm_instance
+        got = getattr(instance, "nickname", None) if instance is not None else None
         if not got:
-            out.append(_skip(expect.name, "fabric", "nickname", "value", nick_command, "gave none"))
+            why = facts.gaps.get(nick_command) or (
+                "has no nickname on this switch" if instance is not None else "gave nothing"
+            )
+            out.append(_skip(expect.name, "fabric", "nickname", "value", nick_command, why))
         else:
-            present = want.nickname in got
+            present = want.nickname == got
             out.append(
                 _mk(
                     expect.name,
@@ -1007,11 +1045,10 @@ def check_fabric(expect: DeviceExpect, facts: Facts) -> list[Finding]:
                     "nickname",
                     "value",
                     Status.PASS if present else Status.FAIL,
-                    f"nickname is {', '.join(got)}"
-                    + ("" if present else f", expected {want.nickname}"),
+                    f"nickname is {got}" + ("" if present else f", expected {want.nickname}"),
                     want.nickname,
-                    ", ".join(got),
-                    command,
+                    got,
+                    nick_command,
                 )
             )
     return out

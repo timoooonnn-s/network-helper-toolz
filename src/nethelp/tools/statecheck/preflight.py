@@ -31,6 +31,7 @@ from __future__ import annotations
 from typing import Any
 
 from nethelp.core.facts import Facts
+from nethelp.core.findings import not_checked
 from nethelp.core.model import Finding, Status
 
 #: Below this many IS-IS adjacencies a node is a cut point for anything behind
@@ -92,11 +93,7 @@ def _skip(device: str, group: str, subject: str, check: str, why: str) -> Findin
 def _why(facts: Facts, command: str) -> str:
     """Why a command's facts are not here. `gaps` is filled by reading the
     fact, so the caller must have touched it before asking."""
-    return (
-        f"not checked: {command} {facts.gaps[command]}"
-        if facts.gaps.get(command)
-        else (f"not checked: {command} was not read")
-    )
+    return not_checked(command, facts.gaps.get(command) or "was not read")
 
 
 def preflight_device(
@@ -223,7 +220,17 @@ def preflight_device(
             )
 
     # --- the vIST pair ------------------------------------------------------
-    smlts = facts.smlt_mlts
+    smlts: tuple[Any, ...] = facts.smlt_mlts
+    if not smlts:
+        # `show smlt mlt` is absent_ok; `show mlt` is not, and its MLT ADMIN
+        # column carries the same fact. Without this fallback a switch whose
+        # `show smlt mlt` was refused got no pair check at all - on a real 8.10
+        # leaf that meant seven SMLT MLTs and an up vIST, and silence.
+        #
+        # `SmltMlt` and `Mlt` agree on the three fields this block reads
+        # (mlt_id, admin_type, current_type), so the rows are interchangeable
+        # here; `test_the_pair_check_falls_back_to_show_mlt` pins that.
+        smlts = tuple(m for m in facts.mlts if str(m.admin_type).lower() == "smlt")
     vist = facts.virtual_ist
     smlt_ids = [getattr(s, "mlt_id", None) for s in smlts]
     if smlts:
@@ -242,8 +249,15 @@ def preflight_device(
                 )
             )
         else:
-            state = str(getattr(vist, "ist_status", None) or getattr(vist, "state", "") or "")
-            peer_up = state.lower() in {"up", "true"} or getattr(vist, "enabled", None) is True
+            # `up` is IST STATUS, the operational column. `enabled` is the
+            # configuration flag beside it, and this line used to accept it as
+            # evidence of health: `... or vist.enabled is True` made a
+            # configured-but-down vIST pass, which is precisely the state the
+            # FAIL below exists to catch. The two disagree exactly when it
+            # matters. `ist_status` was asked for first and is not a field of
+            # `VirtualIst` at all, so the real reading came from the fallback.
+            state = vist.state or ("up" if vist.up else "down")
+            peer_up = vist.up
             out.append(
                 _mk(
                     device,

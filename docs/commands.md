@@ -133,34 +133,69 @@ look exactly like something you broke, an hour into troubleshooting.
 $ nh health -i examples/docs-inventory.yaml --offline examples/offline --site dc1 --no-log
 
 nh health · pre-change health
-2026-12-26T18:36:24+00:00 · 5 switch(es) · 13 check(s) · 5 pass · 7 warn · 1 skip
+2026-12-27T22:35:04+00:00 · 5 switch(es) · 31 check(s) · 6 pass · 7 warn · 18 skip
 
-WARN  dc1-core-1  (0 failed, 3 warned, 1 passed of 4)
-    WARN  isid   numbering convention  4 I-SID(s) do not follow the 7-digit prefix+VLAN scheme: 20040, 20060, 30100, 40000. Reported, not corrected.
-    WARN  ports  1/8 oper              1/8 is admin-up and down, and it is bound to a service or an MLT
-    WARN  ports  1/9 oper              1/9 is admin-up and down, and it is bound to a service or an MLT
+WARN  dc1-core-1  (0 failed, 3 warned, 1 passed of 6)
+    WARN  isid    numbering convention  4 I-SID(s) do not follow the 7-digit prefix+VLAN scheme: 20040, 20060, 30100, 40000. Reported, not corrected.
+    WARN  ports   1/8 oper              1/8 is admin-up and down, and it is bound to a service or an MLT
+    WARN  ports   1/9 oper              1/9 is admin-up and down, and it is bound to a service or an MLT
+    SKIP  lacp    vlacp global enabled  not checked: show vlacp no capture of it in this capture set
+    SKIP  optics  ddm monitoring        not checked: show pluggable-optical-modules config no capture of it in this capture set
 
-WARN  dc1-core-2  (0 failed, 1 warned, 1 passed of 2)
-    WARN  isid  numbering convention  4 I-SID(s) do not follow the 7-digit prefix+VLAN scheme: 20040, 20060, 30100, 40000. Reported, not corrected.
+WARN  dc1-core-3  (0 failed, 2 warned, 1 passed of 5)
+    WARN  isid    numbering convention  3 I-SID(s) do not follow the 7-digit prefix+VLAN scheme: 20010, 20020, 20030. Reported, not corrected.
+    WARN  mlt     MLT 20 members        MLT 20 (uplink-fe01-fe02) has no members - configured but carrying nothing
+    SKIP  lacp    vlacp global enabled  not checked: show vlacp no capture of it in this capture set
+    SKIP  optics  ddm monitoring        not checked: show pluggable-optical-modules config no capture of it in this capture set
 
-WARN  dc1-core-3  (0 failed, 2 warned, 1 passed of 3)
-    WARN  isid  numbering convention  3 I-SID(s) do not follow the 7-digit prefix+VLAN scheme: 20010, 20020, 20030. Reported, not corrected.
-    WARN  mlt   MLT 20 members        MLT 20 (uplink-fe01-fe02) has no members - configured but carrying nothing
+WARN  dc1-core-2  (0 failed, 1 warned, 1 passed of 4)
+    WARN  isid    numbering convention  4 I-SID(s) do not follow the 7-digit prefix+VLAN scheme: 20040, 20060, 30100, 40000. Reported, not corrected.
+    SKIP  lacp    vlacp global enabled  not checked: show vlacp no capture of it in this capture set
+    SKIP  optics  ddm monitoring        not checked: show pluggable-optical-modules config no capture of it in this capture set
 
-WARN  dc1-core-4  (0 failed, 1 warned, 1 passed of 2)
-    WARN  isid  numbering convention  3 I-SID(s) do not follow the 7-digit prefix+VLAN scheme: 20010, 20020, 20030. Reported, not corrected.
+WARN  dc1-core-4  (0 failed, 1 warned, 1 passed of 4)
+    WARN  isid    numbering convention  3 I-SID(s) do not follow the 7-digit prefix+VLAN scheme: 20010, 20020, 20030. Reported, not corrected.
+    SKIP  lacp    vlacp global enabled  not checked: show vlacp no capture of it in this capture set
+    SKIP  optics  ddm monitoring        not checked: show pluggable-optical-modules config no capture of it in this capture set
 
 SKIPPED - these checks could not run, so they proved nothing
+    dc1-edge-9  dvr  instance state  not checked: show dvr no capture of it in this capture set
+    dc1-edge-9  isid  numbering convention  not checked: show i-sid no capture of it in this capture set
     dc1-edge-9  isis  adjacencies all_up  not checked: show isis adjacencies no capture of it in this capture set
+    dc1-edge-9  l3  interfaces oper  not checked: show ip interface no capture of it in this capture set
+    dc1-edge-9  lacp  interfaces partner  not checked: show lacp interface no capture of it in this capture set
+    dc1-edge-9  lacp  vlacp global enabled  not checked: show vlacp no capture of it in this capture set
+    dc1-edge-9  mlt  all MLTs members  not checked: the members of MLT 1, 35, 38, 196, 197, 198, 199, 200 cannot be judged without show interfaces gigabitEthernet state (no capture of it in this capture set)
+    dc1-edge-9  optics  ddm monitoring  not checked: show pluggable-optical-modules config no capture of it in this capture set
+    dc1-edge-9  ports  interfaces oper  not checked: show interfaces gigabitEthernet state no capture of it in this capture set
+    dc1-edge-9  system  software commit  not checked: show software no capture of it in this capture set
 
-RESULT: INCOMPLETE - nothing contradicted the expectation, but 1 check(s) could not run, so they prove nothing
+RESULT: INCOMPLETE - nothing contradicted the expectation, but 18 check(s) could not run, so they prove nothing
         Fix the gaps, or accept them deliberately with --allow-skips.
 ```
 
 Read that from the bottom. The verdict is `INCOMPLETE`, not `WARN` or `PASS`,
-because one check **could not run** - `dc1-edge-9` has no `show isis
-adjacencies` in its capture set. Nothing contradicted the expectation, but the
-IS-IS state of that switch is unknown, and the exit code says so.
+because eighteen checks **could not run**. Nothing contradicted the expectation,
+and the exit code refuses to call that health.
+
+`dc1-edge-9` is the point of this example. It is a real production switch with
+only six commands in its capture set, and the sweep says so ten times over
+rather than once: no software state, no IS-IS, no LACP, no port table, no
+I-SIDs, no L3, no optics, no DvR state, no global VLACP setting - and the
+members of its eight MLTs cannot be judged without the port table, so they are
+named and left unjudged. The switch is not reported as healthy, because nobody
+established that it is.
+
+Note the MLT line in particular. Seven of those eight MLTs are SMLT, carrying
+services dual-homed to a peer. A sweep that cannot read the port table cannot
+say whether a single leg of any of them is down, and saying so is the whole
+job. The one thing it *could* read on that switch - its vIST, which is up -
+does not appear here, because passes are hidden unless you ask for them:
+`-v` shows them.
+
+The `optics` and `vlacp global` skips on the core switches are the
+release-spread case in miniature: those captures predate both commands, so the
+sweep reports that it could not look rather than that there is nothing to see.
 
 The `isid numbering convention` warnings are the tool reporting a local
 convention it cannot be sure about. It never "corrects" an I-SID to match its
@@ -169,7 +204,7 @@ than mentioning it.
 
 | Flag | Does |
 |---|---|
-| `--groups LIST` | only some check groups, comma-separated. Default is all nine: `system, ports, lacp, mlt, lldp, isis, isid, l3, fabric` |
+| `--groups LIST` | only some check groups, comma-separated. Default is all eleven: `system, ports, lacp, mlt, lldp, isis, isid, l3, fabric, optics, dvr` |
 | `--with EXTRAS` | extra, expensive reads: `macs`, `fib`, `routes`. The MAC table alone is 1.6 MB on a busy leaf, so they are opt-in |
 | `--allow-skips` | accept the gaps deliberately |
 
@@ -182,13 +217,82 @@ $ nh health -i examples/docs-inventory.yaml --offline examples/offline --site dc
 
 ...
 SKIPPED - these checks could not run, so they proved nothing
+    dc1-edge-9  dvr  instance state  not checked: show dvr no capture of it in this capture set
+    dc1-edge-9  isid  numbering convention  not checked: show i-sid no capture of it in this capture set
     dc1-edge-9  isis  adjacencies all_up  not checked: show isis adjacencies no capture of it in this capture set
+    dc1-edge-9  l3  interfaces oper  not checked: show ip interface no capture of it in this capture set
+    dc1-edge-9  lacp  interfaces partner  not checked: show lacp interface no capture of it in this capture set
+    dc1-edge-9  lacp  vlacp global enabled  not checked: show vlacp no capture of it in this capture set
+    dc1-edge-9  mlt  all MLTs members  not checked: the members of MLT 1, 35, 38, 196, 197, 198, 199, 200 cannot be judged without show interfaces gigabitEthernet state (no capture of it in this capture set)
+    dc1-edge-9  optics  ddm monitoring  not checked: show pluggable-optical-modules config no capture of it in this capture set
+    dc1-edge-9  ports  interfaces oper  not checked: show interfaces gigabitEthernet state no capture of it in this capture set
+    dc1-edge-9  system  software commit  not checked: show software no capture of it in this capture set
 
-RESULT: PASS - 13 check(s) on 5 switch(es), 1 not checked and accepted (--allow-skips)
+RESULT: PASS - 31 check(s) on 5 switch(es), 18 not checked and accepted (--allow-skips)
 ```
 
 It is on `nh health`, `nh preflight` and `nh verify`, because all three can skip
 a check and all three print that advice.
+
+### On a DvR Controller
+
+The `dvr` group is four checks, and on a real Controller pair three of them
+pass and one does not. `-v` shows the passes:
+
+```text
+$ nh health -i examples/docs-inventory.yaml --offline examples/offline --site dc2 -d dc2-ctrl-1 --no-log -v
+
+nh health · pre-change health
+2026-12-28T10:02:22+00:00 · 1 switch(es) · 13 check(s) · 3 pass · 1 fail · 9 skip
+
+FAIL  dc2-ctrl-1  (1 failed, 0 warned, 3 passed of 13)
+    FAIL  dvr     domain resolved         this node has resolved 1 of the 2 member(s) its DvR domain declares - it has not paired with the rest, so anything it reports about DvR hosts or routes covers only its own ports
+    ...
+    ok    dvr     backbone resolved       all 1 DvR node(s) of this area are resolved
+    ok    dvr     instance state          DvR Controller in domain 1, up
+    ok    dvr     interfaces advertising  advertises 1 subnet(s) to the domain, from 1 DvR interface(s)
+
+RESULT: FAIL - 1 of 13 check(s) failed on 1 of 1 switch(es)
+```
+
+Two of those are worth reading twice.
+
+**`backbone resolved` passes while `domain resolved` fails**, and both are
+right. They count different things: `show dvr backbone-members` counts the
+nodes of this switch's own *area* and finds all of them, while
+`show dvr members` counts the *domain's* declared membership and finds one of
+two. A node can have resolved its whole area and still be missing a domain
+member, so the area count is reported beside the domain count and never
+instead of it. Judging membership by the area count alone passes a Controller
+that has paired with nobody - which is exactly what these two are.
+
+**`interfaces advertising`** asks whether this Controller distributes anything
+at all. The Controllers hold the gateways; a Leaf is never given a Controller
+address and learns every subnet it routes to from `show dvr routes`. So a
+Controller advertising nothing is an outage for every Leaf in its domain -
+while `show dvr` reports Role Controller and Operational State Up and every
+other check here passes.
+
+The shape of that fault was measured on a live 9.4.0.0 Controller on
+2026-12-28, because the first version of this check guessed it and guessed
+wrong. Three things do **not** cause it:
+
+| Tried | What the switch did |
+|---|---|
+| shut the VSN's only access port | the route stays - a DvR subnet is advertised on configuration, not on port state |
+| remove the VLAN's I-SID | refused: `Error: Disable DVR on vlan before changing or deleting i-sid` |
+| turn IP Shortcuts off | **both** tables empty and Operational State goes Down, which `instance state` already reports |
+
+What does cause it is `no dvr enable` on the VLANs: the interfaces stay
+**listed**, with Admin State `disable`, and the routes go. The first version of
+this check filtered the interfaces on their admin state before comparing, which
+is the one state this fault switches off - so it found nothing to compare and
+**passed**, on a Controller routing nothing. The check now counts what is
+listed, and names how many are disabled.
+
+The per-host DvR tables - `host-entries`, `database`, `backbone-entries` -
+are **not** in this sweep. They carry a row per host in the domain, and they
+are searched one address at a time by [`nh where`](#nh-where).
 
 ---
 
@@ -257,7 +361,7 @@ $ nh snap -i examples/docs-inventory.yaml --offline examples/offline -d dc1-core
 
 nh snap · pre · 2026-12-26T18:36:25+00:00 (offline)
 
-  ok        dc1-core-1: 23/24 command(s), 20 fact group(s)
+  ok        dc1-core-1: 23/27 command(s), 20 fact group(s), 4 gap(s)
 snapshot: runs/2026-12-26T1836Z-snap-pre/snapshot.json
 run directory: runs/2026-12-26T1836Z-snap-pre
 
@@ -268,8 +372,10 @@ after the change, either:
       then edit it and `nh verify`, to assert what the ticket promised
 ```
 
-`23/24 command(s)` is not an error - one command in the set is not available on
-every release, and the snapshot records which. `20 fact group(s)` is what was
+`23/27 command(s)` is not an error - four commands in the set are not available
+on every release, and `4 gap(s)` says the snapshot recorded which. These
+captures predate the optics and error-counter commands, which is exactly the
+release-spread case the gap list is for. `20 fact group(s)` is what was
 successfully parsed into facts that can be compared later.
 
 Note what it tells you to do next. There are two ways on from here and the tool
@@ -475,6 +581,25 @@ exactly like "that host does not exist", and acting on it means walking to a
 patch panel that never had the device. The two notes separate the two problems,
 because "select more switches" is the wrong advice when DvR distribution is the
 thing that is down.
+
+#### Who learned the host, as against which way it is
+
+`show dvr backbone-entries` is read alongside the host table, and it answers a
+question the host table cannot. A host entry gives a `NEXT HOP`; on an entry
+that was relayed, that is the node the path goes **through**, which in a domain
+with a BCB between its Controllers is a backbone switch with no host on it at
+all. The backbone table gives the `ADV-CONTROLLER`: the node that learned the
+host on its own UNI port and advertised it. When the search finds only a
+direction, `nh where` prints that name and says to ask it for the port.
+
+It is also the only source of a MAC when none of the nodes asked holds a host
+entry of its own for the address, which is the ordinary state anywhere but the
+one Controller whose port the host is on.
+
+In the captures above both Controllers name themselves, because neither has
+paired with anything - so the case the column exists for has no real output
+here. `docs/captures-wanted.md` asks for it; until then it is covered by
+`tests/reconstructed/`, which is kept apart from the real captures on purpose.
 
 ### Without DvR
 

@@ -36,8 +36,12 @@ FACT_GROUPS: dict[str, str] = {
     "port_states": "port_states",
     "port_names": "port_names",
     "port_isids": "port_isids",
+    # A counter is only worth reading twice: "FCS went from 0 to 4,821 across
+    # the window" is a verdict, where one absolute number is a question.
+    "port_errors": "port_errors",
     "lacp_ports": "lacp_ports",
     "lacp_aggregators": "lacp_aggregators",
+    "vlacp_ports": "vlacp_ports",
     "lldp_neighbors": "lldp_neighbors",
     "isis_adjacencies": "isis_adjacencies",
     "isis_interfaces": "isis_interfaces",
@@ -53,6 +57,20 @@ FACT_GROUPS: dict[str, str] = {
     "ip_interfaces": "ip_interfaces",
     "arp_entries": "arp_entries",
     "vrfs": "vrfs",
+    "optics": "optics",
+    # DvR. The summary is one record per switch; the two member tables are the
+    # fabric's own statement of who is in the domain, which is exactly what a
+    # change to a DvR node can alter without anyone noticing - a node that
+    # stops being resolved by its peers goes on answering for its own ports.
+    "dvr_summary": "dvr_summary",
+    "dvr_members": "dvr_members",
+    "dvr_backbone_members": "dvr_backbone_members",
+    "dvr_interfaces": "dvr_interfaces",
+    "dvr_routes": "dvr_routes",
+    "vlacp_global": "vlacp_global",
+    # Free space before and after an upgrade is the number the window turns on,
+    # and `dir` is already collected for preflight.
+    "flash": "flash",
 }
 
 

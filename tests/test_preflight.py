@@ -116,10 +116,55 @@ def test_an_smlt_not_actually_running_as_smlt_is_a_failure(fe01):
     assert "and not half of it" in finding.detail
 
 
-def test_a_node_with_no_pairing_at_all_passes(factory):
+def test_a_node_with_no_pairing_at_all_says_nothing_about_a_peer(factory):
+    """No SMLT means no peer to need, so there is nothing to report.
+
+    This asserted `not out or out[0].status is Status.PASS`, which is true
+    whether or not a finding exists and whichever way it went. Say which.
+    """
     facts = read(LAB[2], factory)
-    out = by_check(preflight_device(facts), "vist", "peer")
-    assert not out or out[0].status is Status.PASS
+    assert facts.smlt_mlts == (), "fixture now has SMLTs; pick another node"
+    assert not [m for m in facts.mlts if str(m.admin_type).lower() == "smlt"]
+    (finding,) = by_check(preflight_device(facts), "vist", "peer")
+    assert finding.status is Status.PASS
+    assert "nothing is paired here" in finding.detail
+
+
+def test_a_configured_but_down_vist_is_a_failure(sparse, monkeypatch):
+    """The check that exists for exactly this, and could not fire.
+
+    `peer_up` was `state in {"up", "true"} or vist.enabled is True`. `enabled`
+    is the ENABLE IST configuration flag, so any vIST that was *configured*
+    passed - including one that is down, which is the single state this check
+    is here to catch. The two columns disagree precisely when it matters.
+    """
+    import dataclasses
+
+    vist = sparse.virtual_ist
+    assert vist is not None and vist.enabled and vist.up, "fixture no longer has an up vIST"
+    down = dataclasses.replace(vist, up=False, state="Down")
+    monkeypatch.setattr(type(sparse), "virtual_ist", property(lambda self: down))
+    (finding,) = by_check(preflight_device(sparse), "vist", "peer")
+    assert finding.status is Status.FAIL
+    assert "nowhere to fail over to" in finding.detail
+
+
+def test_a_real_up_vist_passes_and_names_the_peer(sparse):
+    (finding,) = by_check(preflight_device(sparse), "vist", "peer")
+    assert finding.status is Status.PASS
+    assert "10.41.8.10" in finding.detail
+
+
+def test_the_pair_check_falls_back_to_show_mlt(sparse):
+    """Seven SMLT MLTs, no `show smlt mlt`, and the pair still gets checked.
+
+    `show smlt mlt` is absent_ok and this capture set does not have it, so the
+    whole block used to be skipped - on a switch whose `show mlt` says `smlt`
+    in the MLT ADMIN column of seven rows.
+    """
+    assert sparse.smlt_mlts == (), "fixture now has show smlt mlt; the fallback is untested"
+    assert [m.mlt_id for m in sparse.mlts if str(m.admin_type).lower() == "smlt"]
+    assert by_check(preflight_device(sparse), "vist", "peer"), "no pair check ran"
 
 
 # --- cut point ------------------------------------------------------------

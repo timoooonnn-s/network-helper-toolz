@@ -1,9 +1,12 @@
 # Device output I need from you
 
-**Updated 2026-12-26**, after the fabric-dojo `fabric4` lab became reachable.
-Four items below are now **done** from the lab; what is left is what the lab
-physically cannot produce. Two things I had written here were **wrong**, and
-are corrected in place.
+**Updated 2026-12-28**, after the fabric-dojo `dvr4` lab was rebuilt to its full
+design. Several items below are now **done** from the lab; what is left is what
+the lab physically cannot produce. Three things I had written here were
+**wrong**, and are corrected in place.
+
+**If you only read one section, read the next one** - it is the whole ask as two
+blocks you can paste into a switch.
 
 Each item here is a tool or a check that is **written but switched off**, or
 not written at all, because there is no real output to build it against. The
@@ -31,6 +34,99 @@ written, but for a fixture it tells me the release behaviour and the clock.
 
 **Anonymise if you like**, the way `tests/captures/` already is. I only need
 the shape, the column headers and the edge cases - never real addresses.
+
+---
+
+## The five-minute version — paste this
+
+**Added 2026-12-28.** Everything below this section is the reasoning; this is
+the part to act on. Two blocks, both **read-only** - every line is a `show`,
+nothing is configured, and `show running-config` is deliberately not here
+(it carries SNMP users and RADIUS keys, which is why `nh` keeps it off disk).
+
+Run `terminal more disable` first or the output paginates and you will be
+pressing space all afternoon.
+
+### On any production switch with optics fitted
+
+The single most useful capture in this file. It unblocks **four parsers** at
+once, it needs no particular state, and the lab physically cannot stand in for
+it: the GNS3 Digital Twin has no pluggable hardware, so every capture of these
+gives a real header and not one row. The header is known. The row shape is not -
+and a row parser written against no row would mis-read the very numbers
+somebody uses to decide whether a link is dying.
+
+```text
+terminal more disable
+show pluggable-optical-modules config
+show pluggable-optical-modules basic
+show pluggable-optical-modules detail
+show pluggable-optical-modules temperature
+show pluggable-optical-modules voltage
+```
+
+`config` is already parsed and is here for one reason: if the temperature and
+voltage tables come back empty, it says whether `ddm-monitor` is disabled, which
+would explain it. `basic` and `detail` list what is physically in the cage and
+do not depend on that setting, so even a box with monitoring off is worth the
+paste.
+
+### On one DvR Controller in a real, paired domain
+
+Only useful from a domain that actually distributes. Every DvR capture the
+project has comes from the fabric-dojo lab, where the Digital Twin does not
+distribute DvR state - `show dvr members` says `1 out of 4` on every node,
+forever. That is not a configuration anybody can fix in the lab.
+
+```text
+terminal more disable
+show dvr
+show dvr members
+show dvr backbone-members
+show dvr interfaces
+show dvr routes
+show dvr host-entries
+show dvr backbone-entries
+show dvr database
+```
+
+Worth one extra line if the domain spans areas or has a BCB between its
+Controllers, because that is where the interesting rows live:
+
+```text
+show dvr backbone-entries
+show dvr host-entries
+```
+
+...from a **second** Controller, ideally one in another area. A node that
+relays rather than owns is what produces an `ADV-CONTROLLER` that is not the
+`NEXT HOP`, and no capture anywhere has one.
+
+### Sending it back
+
+One terminal log of the whole session is fine - do not split it by hand. The
+switch prints its `Command Execution Time` banner before each answer and the
+echoed command sits just above it, which is enough for me to cut it up. Drop it
+anywhere in the repo, or paste it, and say which box it came from (platform and
+release, roughly - `show sys-info` or the banner covers it).
+
+**If you anonymise, keep the widths.** Replace characters with the same number
+of characters. Do not mask digits with `**` or shorten a hostname: every column
+after it shifts, and the column positions are the entire payload - the values
+are not. `tests/fixtures/prod-vsp7400-dvr-controller-9.1/` in `fabric-weft` is
+a capture that arrived masked that way; its header is real and all of its rows
+had to be reconstructed, which makes it evidence of a header and nothing else.
+
+### What this would turn on
+
+| Capture | What stops being guesswork |
+|---|---|
+| the optics block | four parsers, and the optics health check you asked for - light levels and temperature before an upgrade and when a link flaps |
+| `show dvr backbone-entries` with `ADV-CONTROLLER` ≠ `NEXT HOP` | `nh where` naming the node that **learned** a host rather than the path to it. Covered today only by `tests/reconstructed/` |
+| `show dvr host-entries` with `Remote:` > 0 | the rule that only `NEXT HOP` == the answering node means a real access port. Written from documentation and a reconstruction |
+| `show dvr members` reading `<n> out of <n>` | `nh where` reading one switch and stopping, instead of asking every node. Only the failing form has ever been seen |
+| `show dvr routes` with a `TYPE` of `E` or `R` | the two row types the legend documents and no capture has ever produced |
+| an `enable` DvR interface whose subnet is missing from `show dvr routes` | brings back a comparison this suite deliberately does not have - see the DvR section at the end of this file |
 
 ---
 
@@ -80,7 +176,7 @@ so even that is worth having - it does not need DDM enabled at all.
 |---|---|
 | **Command** | `show vlacp interface` |
 | **Unblocks** | the VLACP half of `(v)lacp interface`, which you listed as a must-have |
-| **Status** | `nh` captures it today and reports it as *captured but not parsed* |
+| **Status** | Parsed, and read by `nh health`, `nh snap` and `nh diff` |
 
 Done on 2026-12-26. I enabled VLACP by hand on the core link 1/1 of fe-01/fe-02
 in the lab, so the fixture carries a `true/true/UP` row against 25 disabled
@@ -93,6 +189,11 @@ table's `1/1` overwriting the state table's - and produced records that parse,
 validate and lie. No amount of documentation would have shown that.
 
 Nothing further needed, unless a production switch prints a different shape.
+
+Wired into `nh` on 2026-12-27, which was its own small lesson: the parser
+landed a day before anything read it, and the note saying the command was
+*captured but not parsed* outlived the parser in three files. For a day `nh`
+sent the command on every run and threw the answer away.
 
 ## 3. `dir` — captured, parser still to write
 
@@ -224,7 +325,13 @@ says so instead of asserting it. Settle it and set `disputed: false`.
 
 Every DvR capture in `fabric-weft` comes from the fabric-dojo lab, whose domain
 never paired - `show dvr members` says `1 out of 4` on every node and
-`show dvr host-entries` says `Remote: 0 out of 0`. So there is no real output
+`show dvr host-entries` says `Remote: 0 out of 0`. The lab was rebuilt to its
+full design on 2026-12-28, which closed the easy half of this list (four routed
+VSNs on each Controller, real `DYNAMIC` host rows on real UNI ports, a DvR
+interface in a VRF so `VRFID` and `L3VSN ISID` finally differ, and the first
+capture of a Leaf anywhere). **Everything still asked for below needs a domain
+that distributes, which the GNS3 Digital Twin does not do** - it is not a
+configuration that can be fixed in the lab. So there is no real output
 anywhere of DvR actually *working*, and the healthy case is currently covered by
 reconstructed files in `tests/reconstructed/`.
 
@@ -244,6 +351,8 @@ the node owning the host:
 show dvr members
 show dvr host-entries
 show dvr backbone-members
+show dvr backbone-entries
+show dvr routes
 ```
 
 What is needed from them, and why:
@@ -253,6 +362,9 @@ What is needed from them, and why:
 | `show dvr members` with `<n> out of <n>` | the signal that one node can answer for the domain, so `nh where` reads one switch and stops. Currently only the failing form has ever been seen |
 | `show dvr host-entries` with `Remote:` greater than zero | a real **distributed** row. This is the one that matters: a peer's host is `DYNAMIC` too, and its `PORT` is this node's own uplink. The rule that only `NEXT HOP == the answering node` means a real port is written from the documentation and a reconstruction, not from output |
 | A row whose `NEXT HOP` is some other node | to confirm the spelling of the name, which `nh where` compares against |
+| `show dvr backbone-entries` with an `ADV-CONTROLLER` that is NOT the `NEXT HOP` | the one case that column exists for: an entry relayed through a backbone node. Both real captures name the answering node in both columns, so the difference - which is what stops `nh where` sending someone to a BCB with no host on it - is covered only by `tests/reconstructed/` |
+| `show dvr routes` with a `TYPE` of `E` or `R` | the legend documents Ecmp and Redistributed routes and no capture has ever produced either - every row anywhere prints `-`. A Controller with redistribution on would settle what those rows look like |
+| `show dvr interfaces` and `show dvr routes` that DISAGREE on an **enabled** interface | settled for the lab on 2026-12-28 and worth re-asking of production. A dead access port does not withdraw a route, removing the VLAN's I-SID is refused, and turning IP Shortcuts off empties both tables at once - the two only diverge when the gateways are administratively disabled, and then the interfaces read `disable`. If a production Controller ever lists an interface as `enable` whose subnet is missing from its routes, that capture brings back a check this suite deliberately does not have |
 
 Also useful, if a Leaf is reachable: the same three from a **Leaf**, to confirm
 whether a Leaf holds the domain's entries or only a path to its Controllers.

@@ -351,20 +351,19 @@ Everything blocked on a real device capture is listed in
 **[docs/captures-wanted.md](docs/captures-wanted.md)**, with the exact command
 and why it matters. The short version:
 
-**Optics and DDM are not read.** `show pluggable-optical-modules` (plural - the
-config command is singular) would give light levels and temperature, which is
-what you want before an upgrade and when a link flaps. There is no parser and
-no capture to write one against. Worth knowing before you enable it: DDM
-monitoring defaults to **disabled**, and when enabled **the port goes down on
-any alarm**, so do not switch it on against production just to produce a
-capture.
-
-**`show vlacp interface` is captured but not parsed.** fabric-weft has no VLACP
-parser and no capture of that command exists in its fixtures, so there is
-nothing to write one against. The command is sent anyway - it costs nothing and
-puts the raw output in the run directory, which is exactly what a parser needs -
-and `nh verify` reports it as captured-but-unparsed rather than silently passing
-over it. Send a capture and the parser can follow.
+**Optical light levels and temperature are not read.** The DDM *configuration*
+is - `nh health` reports the factory state where traps are enabled and
+monitoring is off, so nothing is actually watching the optics - but the
+per-port readings are not. `show pluggable-optical-modules basic`, `detail`,
+`temperature` and `voltage` have no parser: every capture of them is from the
+Digital Twin, which has no optics fitted, so three give a real header with zero
+rows and `detail` gives nothing. The headers are known and the row shape is
+not, and those are the numbers somebody uses to decide whether a link is dying.
+One `basic` and one `detail` from a switch with optics in it closes this; see
+[docs/captures-wanted.md](docs/captures-wanted.md). Worth knowing before you
+enable DDM: monitoring defaults to **disabled**, and when enabled **the port
+goes down on any alarm**, so do not switch it on against production just to
+produce a capture.
 
 **ERS / BOSS is not checked.** fabric-weft reads it through differently named
 parsers that are deliberately outside the command map, so an ERS node needs its
@@ -402,29 +401,56 @@ spellings; remove it once the library settles on one.
 
 The production runtime has no internet and an internal mirror that does not
 carry fabric-weft, so `pip install -e` is not available where the suite is
-actually needed. `tools/make-bundle.py` packs the suite **and** fabric-weft
-into one self-extracting ASCII file:
+actually needed. Each repository packs **itself** into one self-extracting
+ASCII file, and they are built separately:
 
 ```bash
-python3 tools/make-bundle.py          # -> dist/network-helper-toolz-bundle-<versions>.py
+cd ../fabric-engine-parser && python3 tools/make-bundle.py   # the parser
+cd ../network-helper-toolz && python3 tools/make-bundle.py   # this suite
+# -> dist/fabric-engine-parser-bundle-<version>.py
+# -> dist/network-helper-toolz-bundle-<version>.py
 ```
 
-Copy that one file over and run it. It unpacks into `./network-helper-toolz`
-(or updates a copy that is already there), never touches the site's own
-`runs/`, `snapshots/` or inventories, and carries a SHA-256 so a damaged
-attachment is caught before anything is written. Unpacking needs Python 3.8 and
-nothing else.
+Copy both over, into the same directory, and run each. They unpack into two
+folders side by side, which is also where the install points:
 
-Adapted from `pre-migration-checker`, which solved this first. One change: an
-untracked `.py` that would be left out while the code importing it is packed is
-an **error**, not a warning - it otherwise produces a bundle that unpacks
-cleanly and dies on `ImportError` at the target.
+```
+/srv/
+  fabric-engine-parser/        <- the library, its own bundle, its own version
+  network-helper-toolz/        <- this suite
+    .venv/                     pip install -e ../fabric-engine-parser -e '.[live]'
+```
+
+**Why two files and not one.** Until 2026-12-28 this bundle carried the parser
+in `vendor/fabric-weft/`. That meant installing *this* suite decided, for the
+whole host, which parser every other tool reading the library got - and a site
+that already had a newer fabric-weft would be stepped on by whichever copy
+happened to be vendored here. The library is now shipped by the library, and
+this bundle only **states** what it needs: the requirement comes from
+`pyproject.toml`, so it cannot drift from what `pip install` will accept, and
+the unpacker prints where it looked for the folder, which version it found, and
+what to unpack when it is missing or too old.
+
+Updating from an older, vendored bundle removes `vendor/` (the manifest says
+this version no longer has it) and says so: the `.venv` installed the library
+from there, so the pip step has to run again - against the sibling folder this
+time.
+
+Both bundles never touch the site's own files - `runs/`, `snapshots/`,
+inventories, `.venv`, `.git` - so they are also the way to update, and each
+carries a SHA-256 so a damaged attachment is caught before anything is written.
+Unpacking needs Python 3.8 and nothing else.
+
+Adapted from `pre-migration-checker`, which solved this first. One change kept
+from then: an untracked `.py` that would be left out while the code importing it
+is packed is an **error**, not a warning - it otherwise produces a bundle that
+unpacks cleanly and dies on `ImportError` at the target.
 
 ## Development
 
 ```bash
 pip install -e '.[dev]'
-python -m pytest        # 291 tests, fully offline, no SSH stack needed
+python -m pytest        # 510 tests, fully offline, no SSH stack needed
 ruff check . && ruff format --check .
 mypy                    # strict on src/
 ```

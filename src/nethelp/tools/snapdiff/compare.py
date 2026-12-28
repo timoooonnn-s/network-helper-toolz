@@ -30,7 +30,19 @@ KEYS: dict[str, tuple[str, ...]] = {
     "port_states": ("port",),
     "port_names": ("port",),
     "port_isids": ("port", "isid"),
+    "port_errors": ("port",),
     "lacp_ports": ("port",),
+    "vlacp_ports": ("port",),
+    # Both DvR member tables are keyed by the node they describe. A row
+    # appearing or disappearing is the change worth seeing: it means a peer
+    # started or stopped being resolved.
+    "dvr_members": ("system_name",),
+    "dvr_backbone_members": ("system_name",),
+    "dvr_interfaces": ("address",),
+    # A route is identified by its prefix, both halves: two routes to the same
+    # destination with different masks are two routes, and keying on the
+    # destination alone would report one of them as a change to the other.
+    "dvr_routes": ("destination", "mask"),
     "lacp_aggregators": ("mlt_id",),
     "lldp_neighbors": ("local_port", "port_id"),
     "isis_adjacencies": ("interface",),
@@ -49,7 +61,9 @@ KEYS: dict[str, tuple[str, ...]] = {
 }
 
 #: Groups the snapshot stores as one record rather than a list.
-SINGLE: frozenset[str] = frozenset({"sys_info", "software", "virtual_ist"})
+SINGLE: frozenset[str] = frozenset(
+    {"sys_info", "software", "virtual_ist", "optics", "flash", "dvr_summary", "vlacp_global"}
+)
 
 #: Fields that differ on every read because they are clocks or counters. They
 #: are not drift, and reporting them would bury what is.
@@ -65,6 +79,15 @@ NOISE: dict[str, frozenset[str]] = {
     "lacp_aggregators": frozenset({"last_change_ago", "last_change_uptime"}),
     "spbm_nicknames": frozenset({"lifetime_seconds", "lsp_id"}),
     "vrfs": frozenset({"arp_count", "ipv6_neighbor_count", "vlan_count"}),
+    # Not here on purpose, and worth saying why:
+    #
+    # * `port_errors` - every field is a counter, and a counter that moved
+    #   between two reads of a change window is the whole point of reading it
+    #   twice. Calling these noise would delete the finding.
+    # * `vlacp_ports` - `total_flaps` and the flap timestamps likewise: a path
+    #   that flapped during the window is exactly what nobody else can see.
+    # * `flash.free_bytes` - it moves on its own, but it is also what an
+    #   upgrade consumes, which is the reason the group is stored at all.
 }
 
 #: Read on request only: one row per MAC per service is tens of thousands of

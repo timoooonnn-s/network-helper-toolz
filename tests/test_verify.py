@@ -123,6 +123,41 @@ def test_asserting_a_vist_fails_when_there_is_none(fe01):
     assert finding.status is Status.FAIL
 
 
+def test_asserting_no_vist_skips_when_the_command_could_not_be_read(fe01, monkeypatch):
+    """Absence and no-answer are the same `None` here, and they are not the same thing.
+
+    Rule 1 of the module under test: an assertion that could not be evaluated
+    is a SKIP, never a PASS. The `absent` branch was the one place that did not
+    consult `gaps`, so `vist: {absent: true}` passed on a switch whose
+    `show virtual-ist` was refused - which proves nothing at all.
+    """
+    monkeypatch.setitem(fe01.gaps, "show virtual-ist", "was refused by the account")
+    (finding,) = run(fe01, {"vist": {"absent": True}})
+    assert finding.status is Status.SKIP
+    assert "refused" in finding.detail
+
+
+def test_a_real_vist_state_is_compared_rather_than_skipped(sparse):
+    """`IST STATUS up` in the capture has to reach the comparison.
+
+    This read `VirtualIst.oper_up`, which does not exist, and so skipped every
+    time with "printed no state" - about output that printed the state plainly.
+    """
+    (finding,) = run(sparse, {"vist": {"state": "up"}})
+    assert finding.status is Status.PASS
+    assert "printed no state" not in finding.detail
+
+
+def test_a_real_vist_peer_is_compared(sparse):
+    (finding,) = run(sparse, {"vist": {"peer": "10.41.8.10"}})
+    assert finding.status is Status.PASS
+
+
+def test_a_wrong_vist_peer_fails(sparse):
+    (finding,) = run(sparse, {"vist": {"peer": "10.41.8.99"}})
+    assert finding.status is Status.FAIL
+
+
 # --- lldp -----------------------------------------------------------------
 
 
@@ -243,10 +278,32 @@ def test_an_isid_configured_but_not_advertised_fails_with_the_reason(fe01):
 
 
 def test_the_nickname_is_this_nodes_own(fe01):
-    # Taken from the 'config' rows, which are this node's; 'discover' rows
-    # belong to its neighbours and would make any node claim any nickname.
+    """From `show isis spbm`, this switch's own instance - not a neighbour's."""
     (finding,) = run(fe01, {"fabric": {"nickname": "0.00.11"}})
     assert finding.status is Status.PASS
+    assert finding.command == "show isis spbm", "a finding names the output it came from"
+
+
+def test_a_wrong_nickname_fails(fe01):
+    (finding,) = run(fe01, {"fabric": {"nickname": "0.00.99"}})
+    assert finding.status is Status.FAIL
+    assert "expected 0.00.99" in finding.detail
+
+
+def test_the_nickname_does_not_depend_on_the_switch_advertising_a_service(fe01, monkeypatch):
+    """A switch with a nickname and no I-SIDs still verifies its nickname.
+
+    The check used to read the nickname out of `show isis spbm i-sid all`,
+    taking the rows whose origin is `config`. That is the nickname of whoever
+    advertised each service, so it happens to be this node's - right up until
+    the node advertises nothing, when the check skipped and reported the
+    nickname as unverifiable. It also named `show isis spbm nick-name` in the
+    skip, a command it never read, and the I-SID table in the pass.
+    """
+    monkeypatch.setattr(type(fe01), "spbm_isids", property(lambda self: ()))
+    (finding,) = run(fe01, {"fabric": {"nickname": "0.00.11"}})
+    assert finding.status is Status.PASS
+    assert finding.command == "show isis spbm"
 
 
 # --- system ---------------------------------------------------------------
@@ -266,13 +323,64 @@ def test_an_unplanned_reboot_is_caught_by_min_uptime(fe01):
 # --- unparsed -------------------------------------------------------------
 
 
-def test_a_captured_but_unparsed_command_is_reported_as_a_skip(fe01):
-    # There is no VLACP parser and no capture of it, so nothing is reported
-    # here - but if one were captured it must never read as a pass.
-    out = unparsed_findings(fe01.device, fe01)
-    assert all(f.status is Status.SKIP for f in out)
+def test_a_captured_but_unparsed_command_is_reported_as_a_skip(fe01, monkeypatch):
+    """`UNPARSED` is empty today, so this has to supply its own entry.
+
+    It used to assert `all(f.status is Status.SKIP for f in out)` over that
+    empty map, which is true of an empty list - the test passed and proved
+    nothing. The mechanism it is here to guard is that a command we captured
+    and cannot read reports as a skip and never as a pass.
+    """
+    from nethelp.tools.statecheck import commands
+
+    monkeypatch.setitem(commands.UNPARSED, "show mlt", "no parser, for the sake of this test")
+    (finding,) = unparsed_findings(fe01.device, fe01)
+    assert finding.status is Status.SKIP
+    assert finding.command == "show mlt"
+
+
+def test_a_command_that_was_not_captured_produces_no_unparsed_skip(fe01, monkeypatch):
+    """An entry for a command this device never sent is not this device's gap."""
+    from nethelp.tools.statecheck import commands
+
+    monkeypatch.setitem(commands.UNPARSED, "show something nobody sent", "no parser")
+    assert unparsed_findings(fe01.device, fe01) == []
 
 
 def test_every_finding_names_the_command_it_came_from(fe01):
     out = run(fe01, {"ports": {"1/1": {"oper": "up"}}, "isis": {"all_up": True}})
+    assert len(out) == 2, "an empty result would satisfy the all() below"
     assert all(f.command for f in out)
+
+
+# --- the rendering of a value nobody reported --------------------------------
+
+
+def test_a_state_nobody_reported_does_not_read_as_down():
+    """`None` is not `False`, and a finding must not make them look alike.
+
+    `_state` rendered both as "down", so an expectation of `down` against a
+    value the switch never reported produced "oper is down, expected down" -
+    with a FAIL beside it, because the comparison correctly saw `None != False`.
+    A reader cannot act on that: it does not say whether the port is down or
+    whether nobody looked.
+    """
+    from nethelp.tools.statecheck.verify import _compare
+
+    finding = _compare("sw1", "ports", "1/3", "oper", False, None, "show x", as_state=True)
+    assert finding.status is Status.FAIL
+    assert "not reported" in finding.detail
+    assert finding.detail != "1/3 oper is down, expected down"
+
+
+def test_up_and_down_still_render_as_up_and_down():
+    from nethelp.tools.statecheck.verify import _compare
+
+    assert (
+        "is up, as expected"
+        in _compare("sw1", "ports", "1/3", "oper", True, True, "show x", as_state=True).detail
+    )
+    assert (
+        "is down, expected up"
+        in _compare("sw1", "ports", "1/3", "oper", True, False, "show x", as_state=True).detail
+    )
