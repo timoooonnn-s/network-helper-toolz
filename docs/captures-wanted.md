@@ -19,8 +19,8 @@ me. Nothing else is needed - no editing, no formatting.
 **How to capture.** Any of these works:
 
 ```bash
-nh run -d <switch> -c 'show pluggable-optical-modules detail'   # prints it
-nh run -d <switch> -c 'show pluggable-optical-modules detail' -o runs/
+tt run -d <switch> -c 'show pluggable-optical-modules detail'   # prints it
+tt run -d <switch> -c 'show pluggable-optical-modules detail' -o runs/
 #   -> runs/<stamp>-run-.../raw/<switch>/show_pluggable-optical-modules_detail.txt
 ```
 
@@ -42,7 +42,7 @@ the shape, the column headers and the edge cases - never real addresses.
 **Added 2026-12-28.** Everything below this section is the reasoning; this is
 the part to act on. Two blocks, both **read-only** - every line is a `show`,
 nothing is configured, and `show running-config` is deliberately not here
-(it carries SNMP users and RADIUS keys, which is why `nh` keeps it off disk).
+(it carries SNMP users and RADIUS keys, which is why `tt` keeps it off disk).
 
 Run `terminal more disable` first or the output paginates and you will be
 pressing space all afternoon.
@@ -122,9 +122,9 @@ had to be reconstructed, which makes it evidence of a header and nothing else.
 | Capture | What stops being guesswork |
 |---|---|
 | the optics block | four parsers, and the optics health check you asked for - light levels and temperature before an upgrade and when a link flaps |
-| `show dvr backbone-entries` with `ADV-CONTROLLER` ≠ `NEXT HOP` | `nh where` naming the node that **learned** a host rather than the path to it. Covered today only by `tests/reconstructed/` |
+| `show dvr backbone-entries` with `ADV-CONTROLLER` ≠ `NEXT HOP` | `tt where` naming the node that **learned** a host rather than the path to it. Covered today only by `tests/reconstructed/` |
 | `show dvr host-entries` with `Remote:` > 0 | the rule that only `NEXT HOP` == the answering node means a real access port. Written from documentation and a reconstruction |
-| `show dvr members` reading `<n> out of <n>` | `nh where` reading one switch and stopping, instead of asking every node. Only the failing form has ever been seen |
+| `show dvr members` reading `<n> out of <n>` | `tt where` reading one switch and stopping, instead of asking every node. Only the failing form has ever been seen |
 | `show dvr routes` with a `TYPE` of `E` or `R` | the two row types the legend documents and no capture has ever produced |
 | an `enable` DvR interface whose subnet is missing from `show dvr routes` | brings back a comparison this suite deliberately does not have - see the DvR section at the end of this file |
 
@@ -176,7 +176,7 @@ so even that is worth having - it does not need DDM enabled at all.
 |---|---|
 | **Command** | `show vlacp interface` |
 | **Unblocks** | the VLACP half of `(v)lacp interface`, which you listed as a must-have |
-| **Status** | Parsed, and read by `nh health`, `nh snap` and `nh diff` |
+| **Status** | Parsed, and read by `tt health`, `tt snap` and `tt diff` |
 
 Done on 2026-12-26. I enabled VLACP by hand on the core link 1/1 of fe-01/fe-02
 in the lab, so the fixture carries a `true/true/UP` row against 25 disabled
@@ -190,9 +190,9 @@ validate and lie. No amount of documentation would have shown that.
 
 Nothing further needed, unless a production switch prints a different shape.
 
-Wired into `nh` on 2026-12-27, which was its own small lesson: the parser
+Wired into `tt` on 2026-12-27, which was its own small lesson: the parser
 landed a day before anything read it, and the note saying the command was
-*captured but not parsed* outlived the parser in three files. For a day `nh`
+*captured but not parsed* outlived the parser in three files. For a day `tt`
 sent the command on every run and threw the answer away.
 
 ## 3. `dir` — captured, parser still to write
@@ -200,10 +200,10 @@ sent the command on every run and threw the answer away.
 | | |
 |---|---|
 | **Command** | `dir` (or `ls /intflash`) |
-| **Unblocks** | the free-space check in `nh preflight` |
+| **Unblocks** | the free-space check in `tt preflight` |
 | **Status** | reported as NOT CHECKED, so the pass does not look complete |
 
-`nh preflight` can tell you the image is not on the box. It cannot tell you
+`tt preflight` can tell you the image is not on the box. It cannot tell you
 whether a new one would fit, which is the other half of the same question, and
 a full flash at 23:00 is its own kind of evening.
 
@@ -217,18 +217,18 @@ total: 6260543488 	used: 200208384 	free: 6060335104 	bytes
 So this is now on me, not on you: the capture exists and the parser and check
 are mine to write.
 
-## 4. ERS / BOSS MAC table — `nh where` stops one hop short
+## 4. ERS / BOSS MAC table — `tt where` stops one hop short
 
 | | |
 |---|---|
 | **Commands** | `show mac-address-table` <br> whatever your ERS boxes answer for LLDP and port state |
-| **Unblocks** | `nh where` following onto the access switch that actually has the port |
-| **Status** | `nh where` names the ERS switch and says it cannot read it |
+| **Unblocks** | `tt where` following onto the access switch that actually has the port |
+| **Status** | `tt where` names the ERS switch and says it cannot read it |
 
 Your own LLDP fixture has `access-sw-1 / Ethernet Routing Switch 5952GTS`
 hanging off a VSP, so endpoints really do sit behind ERS. fabric-weft has ERS
 parsers for sys-info, interfaces, MLT, LLDP and IST - but none for the
-forwarding table, which is the one `nh where` needs.
+forwarding table, which is the one `tt where` needs.
 
 **Only worth it if you decided ERS is in scope.** You said VOSS-only for health
 and verify; this is the one place ERS would earn its complexity.
@@ -238,7 +238,7 @@ and verify; this is the one place ERS would earn its complexity.
 | | |
 |---|---|
 | **Command** | `show interfaces gigabitEthernet error` |
-| **Unblocks** | an error-counter snapshot, and counter deltas in `nh diff` |
+| **Unblocks** | an error-counter snapshot, and counter deltas in `tt diff` |
 
 **Correction.** I said Extreme's documentation names no CRC field for VOSS.
 The switch names it plainly - it is just not called CRC:
@@ -261,7 +261,7 @@ that capture would be the proof.
 
 | | |
 |---|---|
-| **Commands** | whatever `nh snap` asks for, from one 9.1.x and one 9.3.1 switch |
+| **Commands** | whatever `tt snap` asks for, from one 9.1.x and one 9.3.1 switch |
 | **Unblocks** | confidence that the parsers hold across the estate |
 
 `tests/captures/` has 9.4 (lab) and 8.10 (production, six commands). The 9.1
@@ -274,7 +274,7 @@ zero skipped lines, which is the best evidence so far that the parsers are not
 quietly platform-specific. 9.1 and 9.3.1 are still open.
 
 ```bash
-nh snap -d <one-9.1-switch> -o runs/
+tt snap -d <one-9.1-switch> -o runs/
 #   -> runs/<stamp>-snap-/raw/<switch>/*.txt
 ```
 
@@ -359,10 +359,10 @@ What is needed from them, and why:
 
 | | |
 |---|---|
-| `show dvr members` with `<n> out of <n>` | the signal that one node can answer for the domain, so `nh where` reads one switch and stops. Currently only the failing form has ever been seen |
+| `show dvr members` with `<n> out of <n>` | the signal that one node can answer for the domain, so `tt where` reads one switch and stops. Currently only the failing form has ever been seen |
 | `show dvr host-entries` with `Remote:` greater than zero | a real **distributed** row. This is the one that matters: a peer's host is `DYNAMIC` too, and its `PORT` is this node's own uplink. The rule that only `NEXT HOP == the answering node` means a real port is written from the documentation and a reconstruction, not from output |
-| A row whose `NEXT HOP` is some other node | to confirm the spelling of the name, which `nh where` compares against |
-| `show dvr backbone-entries` with an `ADV-CONTROLLER` that is NOT the `NEXT HOP` | the one case that column exists for: an entry relayed through a backbone node. Both real captures name the answering node in both columns, so the difference - which is what stops `nh where` sending someone to a BCB with no host on it - is covered only by `tests/reconstructed/` |
+| A row whose `NEXT HOP` is some other node | to confirm the spelling of the name, which `tt where` compares against |
+| `show dvr backbone-entries` with an `ADV-CONTROLLER` that is NOT the `NEXT HOP` | the one case that column exists for: an entry relayed through a backbone node. Both real captures name the answering node in both columns, so the difference - which is what stops `tt where` sending someone to a BCB with no host on it - is covered only by `tests/reconstructed/` |
 | `show dvr routes` with a `TYPE` of `E` or `R` | the legend documents Ecmp and Redistributed routes and no capture has ever produced either - every row anywhere prints `-`. A Controller with redistribution on would settle what those rows look like |
 | `show dvr interfaces` and `show dvr routes` that DISAGREE on an **enabled** interface | settled for the lab on 2026-12-28 and worth re-asking of production. A dead access port does not withdraw a route, removing the VLAN's I-SID is refused, and turning IP Shortcuts off empties both tables at once - the two only diverge when the gateways are administratively disabled, and then the interfaces read `disable`. If a production Controller ever lists an interface as `enable` whose subnet is missing from its routes, that capture brings back a check this suite deliberately does not have |
 

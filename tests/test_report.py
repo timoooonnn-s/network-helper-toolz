@@ -6,8 +6,8 @@ import json
 
 import pytest
 
-from nethelp.core.model import DeviceResult, Finding, RunResult, Status
-from nethelp.core.report import as_json, markdown, terminal
+from telltale.core.model import DeviceResult, Finding, RunResult, Status
+from telltale.core.report import as_json, markdown, terminal
 
 
 def finding(status: Status, device: str = "a", **kwargs) -> Finding:
@@ -18,7 +18,7 @@ def finding(status: Status, device: str = "a", **kwargs) -> Finding:
 
 def result(*findings: Finding, reachable: bool = True, allow_skips: bool = False) -> RunResult:
     device = DeviceResult("a", reachable=reachable, findings=list(findings))
-    run = RunResult("nh verify", "label", "2026-12-26T00:00:00+00:00", [device])
+    run = RunResult("tt verify", "label", "2026-12-26T00:00:00+00:00", [device])
     run.allow_skips = allow_skips
     return run
 
@@ -53,14 +53,14 @@ def test_skips_can_be_accepted_deliberately():
 
 
 def test_an_unreachable_device_is_a_failure_not_an_empty_pass():
-    run = RunResult("nh verify", "l", "t", [DeviceResult("a", reachable=False, error="timeout")])
+    run = RunResult("tt verify", "l", "t", [DeviceResult("a", reachable=False, error="timeout")])
     assert run.verdict == "FAIL"
     assert "NOT READ" in terminal(run)
     assert "timeout" in terminal(run)
 
 
 def test_a_run_with_no_devices_is_incomplete():
-    assert RunResult("nh verify", "l", "t", []).verdict == "INCOMPLETE"
+    assert RunResult("tt verify", "l", "t", []).verdict == "INCOMPLETE"
 
 
 def test_failures_come_first_in_the_terminal_output():

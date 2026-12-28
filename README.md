@@ -1,7 +1,10 @@
-# network-helper-toolz
+# telltale
+
+*A telltale is the strand of yarn on a sail that shows what the wind is
+doing: it changes nothing, it only shows you.*
 
 **Helper tools for the daily work of a network engineer on an Extreme Fabric
-Engine estate.** One CLI, `nh`, a tool per subcommand, one shared core.
+Engine estate.** One CLI, `tt`, a tool per subcommand, one shared core.
 
 **Only `show` commands are ever sent.** No tool here changes a device, and that
 promise is not a word list in this repository - every command goes through
@@ -16,36 +19,36 @@ live read · tested against real captures, offline
 **Comparing two states is two commands.** Nothing to write, no file to edit:
 
 ```bash
-nh snap --site dc1 --label pre      # before
+tt snap --site dc1 --label pre      # before
 #   ... the change happens ...
-nh diff pre --now --site dc1        # after: what the switches now say differently
+tt diff pre --now --site dc1        # after: what the switches now say differently
 ```
 
-`nh snap` prints that second line for you, with your own selection filled in.
+`tt snap` prints that second line for you, with your own selection filled in.
 `pre` is the label you gave it - no run path to go and find.
 
 The rest, as you need them:
 
 ```bash
-nh health    --site dc1                 # what is already broken, before you touch anything
-nh preflight --site dc1 --to 9.4.2.0    # can these be rebooted right now
-nh where     --site dc1 10.7.35.10      # which switch and port is that on
-nh where     --site dc1 -f macs.txt     # ... or forty of them
-nh dns -f hosts.txt                     # resolve a list
-nh run --site dc1 -c 'show mlt' --parse # one show command, one table
+tt health    --site dc1                 # what is already broken, before you touch anything
+tt preflight --site dc1 --to 9.4.2.0    # can these be rebooted right now
+tt where     --site dc1 10.7.35.10      # which switch and port is that on
+tt where     --site dc1 -f macs.txt     # ... or forty of them
+tt dns -f hosts.txt                     # resolve a list
+tt run --site dc1 -c 'show mlt' --parse # one show command, one table
 ```
 
 Only when the ticket promised something specific, and you want it asserted
 line by line, do you need the four-step form:
 
 ```bash
-nh snap   --site dc1 --label pre
-nh expect --from runs/<run>/snapshot.json -o expected.yaml
+tt snap   --site dc1 --label pre
+tt expect --from runs/<run>/snapshot.json -o expected.yaml
 #   ... edit the handful of lines the ticket changes ...
-nh verify --site dc1 --expect expected.yaml
+tt verify --site dc1 --expect expected.yaml
 ```
 
-The difference: `nh diff` tells you **what changed**; `nh verify` tells you
+The difference: `tt diff` tells you **what changed**; `tt verify` tells you
 **whether what the ticket said would happen did**. The first needs nothing
 declared, the second needs you to declare it.
 
@@ -55,15 +58,15 @@ declared, the second needs you to declare it.
 
 | Tool | The question it answers |
 |---|---|
-| **`nh health`** | Is anything already broken on these switches? Run before a big change or a software upgrade, so the change does not get blamed for what was already wrong. Needs no expectation file. |
-| **`nh snap`** | What did these switches look like just now? Fabric Engine has no configuration rollback, so this capture **is** the rollback reference - and it is what an expectation is seeded from. |
-| **`nh expect`** | Turn a snapshot into a commented YAML expectation that says what is already true, for you to edit. |
-| **`nh verify`** | Did the change produce the state the ticket promised? Pass, fail or incomplete per assertion, with the command each finding came from. The **read** step of generate / read / apply. |
-| **`nh diff`** | What changed between two snapshots, with nothing declared. Drift detection, and the quickest post-change check because no expectation has to be written. `--now` re-reads the switches and compares. |
-| **`nh preflight`** | Can **this** node be rebooted right now? Not the same question as whether the fabric is healthy, and the difference is where upgrade nights go wrong. |
-| **`nh where`** | Which switch and which port is this MAC, IP or hostname on? |
-| **`nh dns`** | Resolve a lot of names or addresses, taking the list from a file, a pipe, the command line, a CIDR, or the inventory. |
-| **`nh run`** | Send one read-only show command to many switches, optionally parsed into a single table you can sort, filter and export. |
+| **`tt health`** | Is anything already broken on these switches? Run before a big change or a software upgrade, so the change does not get blamed for what was already wrong. Needs no expectation file. |
+| **`tt snap`** | What did these switches look like just now? Fabric Engine has no configuration rollback, so this capture **is** the rollback reference - and it is what an expectation is seeded from. |
+| **`tt expect`** | Turn a snapshot into a commented YAML expectation that says what is already true, for you to edit. |
+| **`tt verify`** | Did the change produce the state the ticket promised? Pass, fail or incomplete per assertion, with the command each finding came from. The **read** step of generate / read / apply. |
+| **`tt diff`** | What changed between two snapshots, with nothing declared. Drift detection, and the quickest post-change check because no expectation has to be written. `--now` re-reads the switches and compares. |
+| **`tt preflight`** | Can **this** node be rebooted right now? Not the same question as whether the fabric is healthy, and the difference is where upgrade nights go wrong. |
+| **`tt where`** | Which switch and which port is this MAC, IP or hostname on? |
+| **`tt dns`** | Resolve a lot of names or addresses, taking the list from a file, a pipe, the command line, a CIDR, or the inventory. |
+| **`tt run`** | Send one read-only show command to many switches, optionally parsed into a single table you can sort, filter and export. |
 
 **[docs/commands.md](docs/commands.md) documents every command with real
 example output** - produced by replaying the repository's own captures, so you
@@ -91,9 +94,9 @@ can reproduce any of it from a clone with no switches and no network.
 | **Change anything** | Not a word list - every command goes through fabric-weft's read-only guard before it is sent |
 | **Guess** | A command with no parser, an unreachable switch or a missing feature becomes `INCOMPLETE`, never a pass |
 | **Correct an I-SID** | A numbering-convention breach is reported, never normalised - genuine exceptions exist |
-| **Read an ERS forwarding table** | No parser yet, so `nh where` names the ERS switch and says it cannot read it |
+| **Read an ERS forwarding table** | No parser yet, so `tt where` names the ERS switch and says it cannot read it |
 
-### `nh where`, and why it is not just grep
+### `tt where`, and why it is not just grep
 
 A MAC appears in the forwarding table of nearly every switch in its service,
 and all but one of those rows is the switch telling you **which way it
@@ -110,7 +113,7 @@ Normally one node per domain is enough, and when it is not, the answer is
 exactly like "no such host".
 
 Full detail, with real output for every case:
-**[docs/commands.md#nh-where](docs/commands.md#nh-where)**.
+**[docs/commands.md#tt-where](docs/commands.md#tt-where)**.
 
 ---
 
@@ -142,10 +145,10 @@ push.
 ```
       BEFORE                          AFTER THE PASTE
   ┌─────────────┐                    ┌──────────────┐
-  │ nh health   │ already broken?    │ nh verify    │ did it do what
+  │ tt health   │ already broken?    │ tt verify    │ did it do what
   └─────────────┘                    └──────────────┘ the ticket said?
   ┌─────────────┐   ┌────────────┐          ▲
-  │ nh snap     │──▶│ nh expect  │──edit────┘
+  │ tt snap     │──▶│ tt expect  │──edit────┘
   └─────────────┘   └────────────┘
    the rollback      the draft that says
    reference         what is true today
@@ -154,7 +157,7 @@ push.
 ### Why seed-then-edit
 
 Nobody hand-writes the expected state of a 48-port switch, and a tool that asks
-them to gets an under-specified file that passes everything. So `nh expect`
+them to gets an under-specified file that passes everything. So `tt expect`
 writes a draft that already says what is true, with a comment on every section
 saying where it came from:
 
@@ -176,7 +179,7 @@ reviewer can read.
 
 See [docs/expectation.md](docs/expectation.md) for every key.
 
-> `nh run` has both `--where` (which switches to read) and `--row-where`
+> `tt run` has both `--where` (which switches to read) and `--row-where`
 > (which rows of the table to keep). Same word, different object, so they are
 > spelled differently on purpose.
 
@@ -196,7 +199,7 @@ See [docs/expectation.md](docs/expectation.md) for every key.
 | `l3` | The gateway exists, is up, is in the right VRF, and the addresses that matter still resolve in ARP |
 | `fabric` | The service is **advertised into IS-IS**, not merely configured locally. Nickname |
 
-`nh preflight` asks a different question from all of these: not "is this
+`tt preflight` asks a different question from all of these: not "is this
 correct" but **"if this switch stopped forwarding in the next minute, what has
 no second path?"** A fabric in perfect health still loses a service when you
 reboot the only node carrying it. It reports the pending-commit state, whether
@@ -207,7 +210,7 @@ count of the access ports that go dark because they are not in an MLT. Nothing
 it reports is a reason not to proceed - it is the list of what you accept when
 you do, which is what a change board actually asks for.
 
-`nh health` adds rules that need **more than one switch in front of them**, and
+`tt health` adds rules that need **more than one switch in front of them**, and
 that a per-device tool structurally cannot find:
 
 - a **release spread** across the selected switches, named per switch, before an upgrade meets it
@@ -306,10 +309,10 @@ A native `devices:` mapping and voss-audit's CSV are also read.
 (or `wave-2` in `groups:`) and it is filterable the same day:
 
 ```bash
-nh preflight --where upgrade_group=wave-2 --list     # check the set first
-nh preflight --where upgrade_group=wave-2 --to 9.4.2.0
-nh preflight --group wave-2 --exclude 'dc1-s1-07'    # minus the one already done
-nh health --where 'rack=A*' --where maintenance_window=sat-2200
+tt preflight --where upgrade_group=wave-2 --list     # check the set first
+tt preflight --where upgrade_group=wave-2 --to 9.4.2.0
+tt preflight --group wave-2 --exclude 'dc1-s1-07'    # minus the one already done
+tt health --where 'rack=A*' --where maintenance_window=sat-2200
 ```
 
 Filters of different kinds are ANDed and values within one kind are ORed, so
@@ -321,8 +324,8 @@ names the keys that do exist.
 `--list` exists because checking a filter should never need a run that reads
 devices to find out it was wrong.
 
-Credentials come from the environment (`NH_USERNAME` / `NH_PASSWORD`, and the
-`FE_*`, `SM_*`, `VOSS_*` names the other tools here already use) or are asked
+Credentials come from the environment (`TT_USERNAME` / `TT_PASSWORD`, the older
+`NH_*` names, and the `FE_*`, `SM_*`, `VOSS_*` names the other tools here already use) or are asked
 for. They are never read from a file in the repository and never written to one.
 
 ---
@@ -333,8 +336,8 @@ Every tool replays a saved capture directory, which is how the test suite runs
 and how you can try any of this with no device anywhere:
 
 ```bash
-nh health -i examples/lab-inventory.yaml --offline tests/captures --site lab
-nh run    -i examples/lab-inventory.yaml --offline tests/captures --site lab \
+tt health -i examples/lab-inventory.yaml --offline tests/captures --site lab
+tt run    -i examples/lab-inventory.yaml --offline tests/captures --site lab \
           -c 'show isis adjacencies' --parse --field port,state,host_name
 ```
 
@@ -352,7 +355,7 @@ Everything blocked on a real device capture is listed in
 and why it matters. The short version:
 
 **Optical light levels and temperature are not read.** The DDM *configuration*
-is - `nh health` reports the factory state where traps are enabled and
+is - `tt health` reports the factory state where traps are enabled and
 monitoring is off, so nothing is actually watching the optics - but the
 per-port readings are not. `show pluggable-optical-modules basic`, `detail`,
 `temperature` and `voltage` have no parser: every capture of them is from the
@@ -367,7 +370,7 @@ produce a capture.
 
 **ERS / BOSS is not checked.** fabric-weft reads it through differently named
 parsers that are deliberately outside the command map, so an ERS node needs its
-own command table and its own checks. `nh health` and `nh verify` skip non-VOSS
+own command table and its own checks. `tt health` and `tt verify` skip non-VOSS
 devices loudly rather than half-running the Fabric Engine rules against them.
 
 **The I-SID environment mapping is disputed.** The infrastructure notes say
@@ -406,9 +409,9 @@ ASCII file, and they are built separately:
 
 ```bash
 cd ../fabric-engine-parser && python3 tools/make-bundle.py   # the parser
-cd ../network-helper-toolz && python3 tools/make-bundle.py   # this suite
+cd ../telltale && python3 tools/make-bundle.py   # this suite
 # -> dist/fabric-engine-parser-bundle-<version>.py
-# -> dist/network-helper-toolz-bundle-<version>.py
+# -> dist/telltale-bundle-<version>.py
 ```
 
 Copy both over, into the same directory, and run each. They unpack into two
@@ -417,7 +420,7 @@ folders side by side, which is also where the install points:
 ```
 /srv/
   fabric-engine-parser/        <- the library, its own bundle, its own version
-  network-helper-toolz/        <- this suite
+  telltale/                    <- this suite
     .venv/                     pip install -e ../fabric-engine-parser -e '.[live]'
 ```
 

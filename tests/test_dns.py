@@ -7,8 +7,8 @@ import argparse
 
 import pytest
 
-from nethelp.tools.dns.cli import build_queries
-from nethelp.tools.dns.resolve import (
+from telltale.tools.dns.cli import build_queries
+from telltale.tools.dns.resolve import (
     Answer,
     Direction,
     Summary,

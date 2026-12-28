@@ -1,4 +1,4 @@
-"""`nh where` against two real DvR Controllers, and the hole they expose.
+"""`tt where` against two real DvR Controllers, and the hole they expose.
 
 These two capture sets are the evidence for the rule this module enforces: a DvR
 node answers only for the hosts on its OWN UNI ports. fe-01 holds 10.10.40.1,
@@ -18,17 +18,17 @@ from pathlib import Path
 
 import pytest
 
-from nethelp.core.facts import Facts
-from nethelp.core.runners import RunnerFactory
-from nethelp.tools.locate import dvr
-from nethelp.tools.locate.cli import (
+from telltale.core.facts import Facts
+from telltale.core.runners import RunnerFactory
+from telltale.tools.locate import dvr
+from telltale.tools.locate.cli import (
     ARP_ASK,
     ASKS,
     DVR_ASK,
     DVR_BACKBONE_ASK,
     DVR_MEMBERS_ASK,
 )
-from nethelp.tools.locate.trace import Trace
+from telltale.tools.locate.trace import Trace
 
 from .conftest import read_asks
 
@@ -279,7 +279,7 @@ def test_the_backbone_next_hop_is_not_treated_as_a_node_to_ask() -> None:
 
 def test_the_backbone_supplies_a_mac_the_host_table_does_not_have() -> None:
     """The address has no host entry on this node at all, so without the
-    backbone row `nh where` would have no MAC to trace and would stop here."""
+    backbone row `tt where` would have no MAC to trace and would stop here."""
     found = dvr.search({"fe-paired-01": paired()}, "10.20.30.41", ())
     assert found.hits == ()
     assert found.macs == ("00:50:79:66:68:aa",)

@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from fabric_weft.session import Platform
 
-from nethelp.core.inventory import InventoryError, load_inventory, select
+from telltale.core.inventory import InventoryError, load_inventory, select
 
 
 def test_reads_a_nornir_hosts_file(tmp_path):

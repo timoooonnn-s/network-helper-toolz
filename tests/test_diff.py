@@ -1,4 +1,4 @@
-"""`nh diff`: the comparison, and the two things it refuses to call a change."""
+"""`tt diff`: the comparison, and the two things it refuses to call a change."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from nethelp.tools.snapdiff.compare import Kind, compare, compare_device
+from telltale.tools.snapdiff.compare import Kind, compare, compare_device
 
 
 def snapshot(**devices: Any) -> dict[str, Any]:
@@ -199,7 +199,7 @@ def test_changed_devices_lists_only_the_ones_that_changed(before):
 
 
 def run_dir(root, name: str):
-    """A run directory as `nh snap` would leave it."""
+    """A run directory as `tt snap` would leave it."""
     d = root / name
     d.mkdir(parents=True)
     (d / "snapshot.json").write_text('{"schema": 1, "devices": {}}', encoding="utf-8")
@@ -209,7 +209,7 @@ def run_dir(root, name: str):
 def test_a_label_finds_the_snapshot_so_nobody_pastes_a_path(tmp_path):
     from pathlib import Path
 
-    from nethelp.tools.snapdiff.cli import resolve_snapshot
+    from telltale.tools.snapdiff.cli import resolve_snapshot
 
     runs = tmp_path / "runs"
     want = run_dir(runs, "2026-12-26T2231Z-snap-pre")
@@ -220,7 +220,7 @@ def test_a_label_finds_the_snapshot_so_nobody_pastes_a_path(tmp_path):
 def test_the_newest_snapshot_with_that_label_wins(tmp_path):
     from pathlib import Path
 
-    from nethelp.tools.snapdiff.cli import resolve_snapshot
+    from telltale.tools.snapdiff.cli import resolve_snapshot
 
     runs = tmp_path / "runs"
     run_dir(runs, "2026-12-25T1000Z-snap-pre")
@@ -231,7 +231,7 @@ def test_the_newest_snapshot_with_that_label_wins(tmp_path):
 def test_last_means_the_most_recent_whatever_it_is_called(tmp_path):
     from pathlib import Path
 
-    from nethelp.tools.snapdiff.cli import resolve_snapshot
+    from telltale.tools.snapdiff.cli import resolve_snapshot
 
     runs = tmp_path / "runs"
     run_dir(runs, "2026-12-25T1000Z-snap-pre")
@@ -241,7 +241,7 @@ def test_last_means_the_most_recent_whatever_it_is_called(tmp_path):
 
 def test_a_path_still_works(tmp_path):
 
-    from nethelp.tools.snapdiff.cli import resolve_snapshot
+    from telltale.tools.snapdiff.cli import resolve_snapshot
 
     runs = tmp_path / "runs"
     d = run_dir(runs, "2026-12-26T2231Z-snap-pre")
@@ -252,7 +252,7 @@ def test_a_path_still_works(tmp_path):
 def test_an_unknown_label_lists_the_real_ones_without_the_timestamp(tmp_path):
     from pathlib import Path
 
-    from nethelp.tools.snapdiff.cli import resolve_snapshot
+    from telltale.tools.snapdiff.cli import resolve_snapshot
 
     runs = tmp_path / "runs"
     run_dir(runs, "2026-12-26T2231Z-snap-pre-change")

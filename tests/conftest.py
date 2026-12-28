@@ -6,13 +6,13 @@ from pathlib import Path
 import pytest
 from fabric_weft.session import Platform
 
-from nethelp.core.collect import Ask, collect_one
-from nethelp.core.facts import Facts, facts_for
-from nethelp.core.inventory import Node
-from nethelp.core.runners import RunnerFactory
-from nethelp.tools.locate.cli import ARP_ASK
-from nethelp.tools.locate.cli import ASKS as LOCATE
-from nethelp.tools.statecheck.commands import DEFAULT_GROUPS, asks_for
+from telltale.core.collect import Ask, collect_one
+from telltale.core.facts import Facts, facts_for
+from telltale.core.inventory import Node
+from telltale.core.runners import RunnerFactory
+from telltale.tools.locate.cli import ARP_ASK
+from telltale.tools.locate.cli import ASKS as LOCATE
+from telltale.tools.statecheck.commands import DEFAULT_GROUPS, asks_for
 
 CAPTURES = Path(__file__).parent / "captures"
 
@@ -103,7 +103,7 @@ def single_ask() -> list[Ask]:
 
 PROD_FDB = "prod-vsp7520-fe9.4.2-isid-fdb"
 
-#: What `nh where` asks for: both MAC tables plus everything a placement
+#: What `tt where` asks for: both MAC tables plus everything a placement
 #: decision needs. Without LLDP, MLT and the IS-IS interfaces every sighting
 #: would read as 'edge'.
 LOCATE_ASKS = (*LOCATE, ARP_ASK)

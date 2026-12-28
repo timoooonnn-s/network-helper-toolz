@@ -2,7 +2,7 @@
 # L2 VSNs, eight VPCS hosts. Built by `./labbuild build fabric4`, reset to a
 # known-good state with `./dojo reset`.
 #
-#   NH_USERNAME=rwa NH_PASSWORD=... nh health -i examples/dojo-fabric4.yaml
+#   TT_USERNAME=rwa TT_PASSWORD=... tt health -i examples/dojo-fabric4.yaml
 #
 # The whole lab is disposable, so this is the one inventory where a live run
 # costs nothing to get wrong.

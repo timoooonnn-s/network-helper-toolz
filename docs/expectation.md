@@ -1,6 +1,6 @@
 # The expectation file
 
-What `nh verify` checks against. Seeded by `nh expect`, then edited by you.
+What `tt verify` checks against. Seeded by `tt expect`, then edited by you.
 
 Every key is **optional**: write only what the ticket is about. What you leave
 out is not checked, and the report says how many assertions the file made, so a
@@ -15,7 +15,7 @@ instead of `oper: up` fails the run rather than quietly asserting nothing.
 schema: 1                       # refused if it is not 1
 change: CHG0012345              # recorded in the report and the run directory
 label: "read-back after the change"
-seeded_from: snapshots/pre.json # written by `nh expect`; provenance, not checked
+seeded_from: snapshots/pre.json # written by `tt expect`; provenance, not checked
 
 devices:
   dc1-s1-01:
@@ -101,7 +101,7 @@ Anything else is an error rather than a guess.
 ## Seeding
 
 ```bash
-nh expect --from snapshot.json -o expected.yaml [--ports up|all|none] [-d DEVICE]
+tt expect --from snapshot.json -o expected.yaml [--ports up|all|none] [-d DEVICE]
 ```
 
 `--ports` decides how many ports are seeded:
@@ -120,6 +120,6 @@ as facts.
 
 ## Checking the draft before the window
 
-The seed says what was true. Run `nh verify` against the unchanged switches
+The seed says what was true. Run `tt verify` against the unchanged switches
 straight after seeding: every line should pass. A line that fails is a typo in
 your edit, found days early rather than at 23:30.

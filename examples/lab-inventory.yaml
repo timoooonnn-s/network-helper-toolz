@@ -1,7 +1,7 @@
 # An inventory for the capture directories that ship in tests/captures/, so the
 # whole suite can be driven offline with no device anywhere:
 #
-#   nh health -i examples/lab-inventory.yaml --offline tests/captures --site lab
+#   tt health -i examples/lab-inventory.yaml --offline tests/captures --site lab
 #
 # `hostname` is unused offline - a capture is addressed by name - but it is
 # required, because an inventory without an address is not usable for a real run
@@ -88,7 +88,7 @@ devices:
     groups: [fabric, wave-4]
     data: {upgrade_group: wave-4, rack: D02}
 
-  # Two real DvR Controllers. `nh where` is the tool that wants these.
+  # Two real DvR Controllers. `tt where` is the tool that wants these.
   fe-9.4-dojo-dvr4-fe-01:
     hostname: 10.99.0.11
     platform: voss

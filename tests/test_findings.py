@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import pytest
 
-from nethelp.core.findings import not_checked
+from telltale.core.findings import not_checked
 
 
 def test_the_ordinary_case():
@@ -72,7 +72,7 @@ def test_every_tool_uses_it():
     """
     import pathlib
 
-    root = pathlib.Path(__file__).parent.parent / "src" / "nethelp"
+    root = pathlib.Path(__file__).parent.parent / "src" / "telltale"
     bespoke = []
     for path in sorted(root.rglob("*.py")):
         if path.name == "findings.py":

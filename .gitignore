@@ -6,7 +6,7 @@ __pycache__/
 .mypy_cache/
 dist/
 vendor/
-.nethelp-files
+.telltale-files
 .DS_Store
 # run output: captures and reports are per-run, never committed
 runs/

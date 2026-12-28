@@ -3,7 +3,7 @@ requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "network-helper-toolz"
+name = "telltale"
 version = "0.1.0"
 description = "Helper tools for a network engineer on an Extreme Fabric Engine estate: health snapshots and change verification"
 readme = "README.md"
@@ -20,13 +20,14 @@ live = ["fabric-weft[session]"]
 dev = ["pytest>=7", "ruff>=0.4", "mypy>=1.10", "types-PyYAML"]
 
 [project.scripts]
-nh = "nethelp.cli:main"
+telltale = "telltale.cli:main"
+tt = "telltale.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-nethelp = ["py.typed"]
+telltale = ["py.typed"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

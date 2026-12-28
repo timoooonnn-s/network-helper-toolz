@@ -1,4 +1,4 @@
-"""`nh where`: the placement rules, which are the whole point of the tool.
+"""`tt where`: the placement rules, which are the whole point of the tool.
 
 The failure this guards against is reading a *direction* as a *location*. A MAC
 is in the forwarding table of nearly every switch in its service; all but one of
@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from nethelp.tools.locate.trace import (
+from telltale.tools.locate.trace import (
     MacFormat,
     Placement,
     Sighting,

@@ -11,7 +11,7 @@ from __future__ import annotations
 from fabric_weft import UnknownCommandError
 from fabric_weft.registry import find_parser
 
-from nethelp.tools.statecheck.commands import GROUPS, UNPARSED
+from telltale.tools.statecheck.commands import GROUPS, UNPARSED
 
 
 def test_unparsed_is_not_stale() -> None:
@@ -70,7 +70,7 @@ def test_every_command_this_tool_sends_is_read_by_something(factory, monkeypatch
     is. Both are correct, so the question is whether *any* switch can reach the
     command, not whether this one did. This test found that distinction itself.
     """
-    from nethelp.core.facts import Facts
+    from telltale.core.facts import Facts
 
     from .conftest import FABRIC4, LAB, SPARSE, read
 

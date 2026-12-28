@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Pack network-helper-toolz - this repository and nothing else - into ONE self-extracting
+"""Pack telltale - this repository and nothing else - into ONE self-extracting
 text file, for a host with no index and no git.
 
-    python3 tools/make-bundle.py            ->  dist/network-helper-toolz-bundle-<version>.py
+    python3 tools/make-bundle.py            ->  dist/telltale-bundle-<version>.py
     python3 tools/make-bundle.py --force    ->  replace a bundle of the same name
     python3 tools/make-bundle.py --out DIR  ->  write it to DIR instead of dist/
 
@@ -14,7 +14,7 @@ thing you can do there, so without a bundle the suite does not run where it is n
 and unpacked into its own folder beside this one:
 
     cd ../fabric-engine-parser && python3 tools/make-bundle.py   # its bundle
-    cd ../network-helper-toolz && python3 tools/make-bundle.py   # this one
+    cd ../telltale && python3 tools/make-bundle.py   # this one
 
 Two files to copy over instead of one, and that is the point. The parser is a library
 several tools read, and a bundle that carries a copy of it decides, for the whole host,
@@ -30,17 +30,17 @@ removes that folder (the manifest says this version no longer has it) and the .v
 editable install of it is then pointing at nothing - so a removal under vendor/ is
 treated like a changed pyproject: run the pip steps again, against the folder this time.
 
-The file name carries the version (__version__ in src/nethelp/__init__.py, matching
+The file name carries the version (__version__ in src/telltale/__init__.py, matching
 pyproject.toml), so bump it before shipping changed contents: two different bundles must
 never share a name, or someone installs the wrong one.
 
 On the target machine:
 
-    python3 network-helper-toolz-bundle-<...>.py           # inside an existing copy (or its
-                                                           # git checkout): update in place;
-                                                           # elsewhere: new ./network-helper-toolz
-    python3 network-helper-toolz-bundle-<...>.py /srv/nh   # unpack / update exactly there
-    python3 network-helper-toolz-bundle-<...>.py --list    # only show what is inside
+    python3 telltale-bundle-<...>.py                 # inside an existing copy (or its
+                                                     # git checkout): update in place;
+                                                     # elsewhere: new ./telltale
+    python3 telltale-bundle-<...>.py /srv/telltale   # unpack / update exactly there
+    python3 telltale-bundle-<...>.py --list          # only show what is inside
 
 The bundle is plain ASCII (a base64-encoded tar.gz) with a SHA-256 checksum, so a damaged
 attachment is detected before anything is written. It never contains, overwrites or removes
@@ -99,8 +99,8 @@ class Need:
 
 
 # --- what this bundle is (the only part that differs between the projects) ----------------
-FOLDER = "network-helper-toolz"  # the folder a fresh unpack creates
-PARTS = (Part("network-helper-toolz", ROOT, "", r"^(?!dist/)", "src/nethelp/__init__.py"),)
+FOLDER = "telltale"  # the folder a fresh unpack creates
+PARTS = (Part("telltale", ROOT, "", r"^(?!dist/)", "src/telltale/__init__.py"),)
 # ...and what it does NOT carry. fabric-weft is a library several tools read: it has its
 # own repository, its own bundle and its own folder, and this one only states what it
 # needs. See the module docstring for why that is worth a second file to copy.
@@ -128,18 +128,20 @@ INSTALL = ("-e ../fabric-engine-parser -e '.[live]'",)
 # printed at the end as the first things to run. (pre-migration-checker's EXAMPLES, which
 # this replaces, is a list of config files to copy; this suite has none to copy.)
 TRY = (
-    ("a health snapshot before a change", ".venv/bin/nh health --site dc1"),
+    ("a health snapshot before a change", ".venv/bin/tt health --site dc1"),
     (
         "try it with no switches at all",
-        ".venv/bin/nh health -i examples/lab-inventory.yaml --offline tests/captures --site lab",
+        ".venv/bin/tt health -i examples/lab-inventory.yaml --offline tests/captures --site lab",
     ),
 )
 # A removal matching this means the install itself moved, not just a file: an update from
 # a bundle that still vendored fabric-weft deletes vendor/, and the .venv's editable
 # install of it is left pointing at a folder that is gone. "Nothing to install" would be
 # a lie there.
-REINSTALL = r"^vendor/"
-CHECK = ".venv/bin/nh --version"
+# src/nethelp/ is the package under its name before the rename to telltale: the .venv's
+# editable install points at it, so its removal means the install moved too.
+REINSTALL = r"^(vendor|src/nethelp)/"
+CHECK = ".venv/bin/tt --version"
 NOTES = (
     "tests/captures/ is packed: it is how you check the install works without touching a",
     "switch. The values in it are anonymised.",

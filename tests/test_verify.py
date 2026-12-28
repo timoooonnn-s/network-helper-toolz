@@ -8,9 +8,9 @@ from __future__ import annotations
 
 import pytest
 
-from nethelp.core.model import Status
-from nethelp.tools.statecheck.expectation import DeviceExpect, Expectation
-from nethelp.tools.statecheck.verify import unparsed_findings, verify_device
+from telltale.core.model import Status
+from telltale.tools.statecheck.expectation import DeviceExpect, Expectation
+from telltale.tools.statecheck.verify import unparsed_findings, verify_device
 
 from .conftest import LAB, read
 
@@ -331,7 +331,7 @@ def test_a_captured_but_unparsed_command_is_reported_as_a_skip(fe01, monkeypatch
     nothing. The mechanism it is here to guard is that a command we captured
     and cannot read reports as a skip and never as a pass.
     """
-    from nethelp.tools.statecheck import commands
+    from telltale.tools.statecheck import commands
 
     monkeypatch.setitem(commands.UNPARSED, "show mlt", "no parser, for the sake of this test")
     (finding,) = unparsed_findings(fe01.device, fe01)
@@ -341,7 +341,7 @@ def test_a_captured_but_unparsed_command_is_reported_as_a_skip(fe01, monkeypatch
 
 def test_a_command_that_was_not_captured_produces_no_unparsed_skip(fe01, monkeypatch):
     """An entry for a command this device never sent is not this device's gap."""
-    from nethelp.tools.statecheck import commands
+    from telltale.tools.statecheck import commands
 
     monkeypatch.setitem(commands.UNPARSED, "show something nobody sent", "no parser")
     assert unparsed_findings(fe01.device, fe01) == []
@@ -365,7 +365,7 @@ def test_a_state_nobody_reported_does_not_read_as_down():
     A reader cannot act on that: it does not say whether the port is down or
     whether nobody looked.
     """
-    from nethelp.tools.statecheck.verify import _compare
+    from telltale.tools.statecheck.verify import _compare
 
     finding = _compare("sw1", "ports", "1/3", "oper", False, None, "show x", as_state=True)
     assert finding.status is Status.FAIL
@@ -374,7 +374,7 @@ def test_a_state_nobody_reported_does_not_read_as_down():
 
 
 def test_up_and_down_still_render_as_up_and_down():
-    from nethelp.tools.statecheck.verify import _compare
+    from telltale.tools.statecheck.verify import _compare
 
     assert (
         "is up, as expected"

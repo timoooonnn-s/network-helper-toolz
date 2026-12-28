@@ -4,7 +4,7 @@
 # `tests/captures/` under friendlier names - so every example in the docs is
 # real output you can reproduce from a clone, with no switches and no network:
 #
-#     nh health -i examples/docs-inventory.yaml --offline examples/offline --site dc1
+#     tt health -i examples/docs-inventory.yaml --offline examples/offline --site dc1
 #
 # dc1-core-1..4 are a four-node GNS3 fabric (FE 9.4.0.0).
 # dc1-edge-9 is a real VSP7254 on VOSS 8.10 with only six commands captured,
@@ -50,7 +50,7 @@ devices:
     release: "8.10.0.0"
     groups: [wave-3]
     data: {upgrade_group: wave-3, rack: C1}
-  # A second site: the two real DvR Controllers, for the `nh where` DvR examples.
+  # A second site: the two real DvR Controllers, for the `tt where` DvR examples.
   - name: dc2-ctrl-1
     host: 192.0.2.21
     platform: voss

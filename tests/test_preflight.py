@@ -1,14 +1,14 @@
-"""`nh preflight`: can this node be rebooted right now.
+"""`tt preflight`: can this node be rebooted right now.
 
 Every rule is about redundancy rather than correctness, which is the whole
-difference from `nh health`: a fabric in perfect health still loses a service
+difference from `tt health`: a fabric in perfect health still loses a service
 when the only node carrying it goes down.
 """
 
 from __future__ import annotations
 
-from nethelp.core.model import Status
-from nethelp.tools.statecheck.preflight import (
+from telltale.core.model import Status
+from telltale.tools.statecheck.preflight import (
     MIN_FREE_MIB,
     PLATFORM_ISID,
     preflight_device,
@@ -208,7 +208,7 @@ def test_a_port_in_an_mlt_is_not_counted_as_single_homed(fe01):
 
 
 def test_the_port_list_is_truncated_rather_than_endless(factory):
-    from nethelp.tools.statecheck.preflight import NAME_AT_MOST
+    from telltale.tools.statecheck.preflight import NAME_AT_MOST
 
     assert NAME_AT_MOST <= 20, "a report nobody reads is a report that does not exist"
 

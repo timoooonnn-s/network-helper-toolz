@@ -2,7 +2,7 @@
 #
 # The infrastructure notes say pattern-shaped facts live in a file the code and
 # the tests both read, so that they cannot drift from reality. This is that
-# file. `nethelp.core.conventions` reads it; nothing hardcodes these numbers.
+# file. `telltale.core.conventions` reads it; nothing hardcodes these numbers.
 #
 # ---------------------------------------------------------------------------
 # TODO(verify): THE I-SID PREFIX MAPPING IS CONTRADICTED BY YOUR OWN TOOLS.

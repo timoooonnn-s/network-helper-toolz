@@ -9,11 +9,11 @@ whole tool is built to prevent.
 That is not hypothetical. `VirtualIst` has never had a field called `oper_up`,
 and three separate checks asked it for one:
 
-* `nh health` could not report a split pair at all - both branches needed a
+* `tt health` could not report a split pair at all - both branches needed a
   bool and got `None`, so the FAIL was unreachable code.
-* `nh verify` skipped every vIST state with "printed no state", about output
+* `tt verify` skipped every vIST state with "printed no state", about output
   that prints `IST STATUS up` in column four.
-* `nh preflight` fell through to `enabled`, the configuration flag, and so
+* `tt preflight` fell through to `enabled`, the configuration flag, and so
   passed a vIST that was configured and down.
 
 The suite did not notice because every vIST test ran against fe-01, which has
@@ -53,7 +53,7 @@ from fabric_weft.parsers.storage import FlashUsage
 from fabric_weft.parsers.system import Software, SysInfo
 from fabric_weft.parsers.vlacp import VlacpGlobal, VlacpInterface
 
-#: record -> the attributes nethelp's checks read off it, and who reads them.
+#: record -> the attributes telltale's checks read off it, and who reads them.
 READS: dict[type, dict[str, str]] = {
     VirtualIst: {
         "peer_ip": "health, verify, preflight - named in the finding",

@@ -1,4 +1,4 @@
-# `nh` command reference
+# `tt` command reference
 
 Nine commands, all read-only. This page documents each one: what question it
 answers, why it exists, what its output looks like, and where it will mislead
@@ -10,7 +10,7 @@ code, and you can reproduce any of it from a clone with no switches and no
 network:
 
 ```bash
-nh health -i examples/docs-inventory.yaml --offline examples/offline --site dc1
+tt health -i examples/docs-inventory.yaml --offline examples/offline --site dc1
 ```
 
 `examples/offline/` is symlinks to those captures under readable names.
@@ -24,9 +24,9 @@ Controllers.
 ## Contents
 
 - [The shape of every command](#the-shape-of-every-command) - selection, verdicts, run directories
-- **Before a change** - [`nh health`](#nh-health), [`nh preflight`](#nh-preflight)
-- **Around a change** - [`nh snap`](#nh-snap), [`nh expect`](#nh-expect), [`nh verify`](#nh-verify), [`nh diff`](#nh-diff)
-- **Day to day** - [`nh where`](#nh-where), [`nh run`](#nh-run), [`nh dns`](#nh-dns)
+- **Before a change** - [`tt health`](#tt-health), [`tt preflight`](#tt-preflight)
+- **Around a change** - [`tt snap`](#tt-snap), [`tt expect`](#tt-expect), [`tt verify`](#tt-verify), [`tt diff`](#tt-diff)
+- **Day to day** - [`tt where`](#tt-where), [`tt run`](#tt-run), [`tt dns`](#tt-dns)
 - [Workflows end to end](#workflows-end-to-end)
 
 ---
@@ -50,7 +50,7 @@ you learn once works everywhere.
 filterable the same day, with no new flag and no code change:
 
 ```text
-$ nh health -i examples/docs-inventory.yaml --offline examples/offline --where upgrade_group=wave-2 --list
+$ tt health -i examples/docs-inventory.yaml --offline examples/offline --where upgrade_group=wave-2 --list
 
 DEVICE      HOST        PLATFORM  SITE  ROLE  RELEASE  GROUPS
 ----------  ----------  --------  ----  ----  -------  --------------
@@ -97,7 +97,7 @@ runs/2026-12-26T1836Z-snap-pre/
 ```
 
 That directory is the evidence. `raw/` is what you attach when somebody asks
-what the switch actually said, and it is why `nh` is worth running even on a
+what the switch actually said, and it is why `tt` is worth running even on a
 change you are confident about.
 
 `show running-config` is deliberately **never** written to `raw/`: it carries
@@ -115,7 +115,7 @@ a change window, and the answer is always "send these show commands".
 
 ---
 
-## `nh health`
+## `tt health`
 
 **What is already broken on these switches, right now, with no expectation file
 and no prior snapshot.**
@@ -130,9 +130,9 @@ existing fault. A port that was already down before you touched anything will
 look exactly like something you broke, an hour into troubleshooting.
 
 ```text
-$ nh health -i examples/docs-inventory.yaml --offline examples/offline --site dc1 --no-log
+$ tt health -i examples/docs-inventory.yaml --offline examples/offline --site dc1 --no-log
 
-nh health · pre-change health
+tt health · pre-change health
 2026-12-27T22:35:04+00:00 · 5 switch(es) · 31 check(s) · 6 pass · 7 warn · 18 skip
 
 WARN  dc1-core-1  (0 failed, 3 warned, 1 passed of 6)
@@ -213,7 +213,7 @@ anything - the gap is still named, and the verdict line still says how many were
 accepted, so a pasted result cannot be read as "everything was checked":
 
 ```text
-$ nh health -i examples/docs-inventory.yaml --offline examples/offline --site dc1 --no-log --allow-skips
+$ tt health -i examples/docs-inventory.yaml --offline examples/offline --site dc1 --no-log --allow-skips
 
 ...
 SKIPPED - these checks could not run, so they proved nothing
@@ -231,7 +231,7 @@ SKIPPED - these checks could not run, so they proved nothing
 RESULT: PASS - 31 check(s) on 5 switch(es), 18 not checked and accepted (--allow-skips)
 ```
 
-It is on `nh health`, `nh preflight` and `nh verify`, because all three can skip
+It is on `tt health`, `tt preflight` and `tt verify`, because all three can skip
 a check and all three print that advice.
 
 ### On a DvR Controller
@@ -240,9 +240,9 @@ The `dvr` group is four checks, and on a real Controller pair three of them
 pass and one does not. `-v` shows the passes:
 
 ```text
-$ nh health -i examples/docs-inventory.yaml --offline examples/offline --site dc2 -d dc2-ctrl-1 --no-log -v
+$ tt health -i examples/docs-inventory.yaml --offline examples/offline --site dc2 -d dc2-ctrl-1 --no-log -v
 
-nh health · pre-change health
+tt health · pre-change health
 2026-12-28T10:02:22+00:00 · 1 switch(es) · 13 check(s) · 3 pass · 1 fail · 9 skip
 
 FAIL  dc2-ctrl-1  (1 failed, 0 warned, 3 passed of 13)
@@ -292,11 +292,11 @@ listed, and names how many are disabled.
 
 The per-host DvR tables - `host-entries`, `database`, `backbone-entries` -
 are **not** in this sweep. They carry a row per host in the domain, and they
-are searched one address at a time by [`nh where`](#nh-where).
+are searched one address at a time by [`tt where`](#tt-where).
 
 ---
 
-## `nh preflight`
+## `tt preflight`
 
 **Is it safe to reboot these switches right now.**
 
@@ -304,9 +304,9 @@ A health check asks "is anything broken". Preflight asks a narrower and harder
 question: if this switch goes away for four minutes, what goes away with it.
 
 ```text
-$ nh preflight -i examples/docs-inventory.yaml --offline examples/offline --group wave-1 -o runs
+$ tt preflight -i examples/docs-inventory.yaml --offline examples/offline --group wave-1 -o runs
 
-nh preflight · safe to reboot
+tt preflight · safe to reboot
 2026-12-26T18:57:57+00:00 · 2 switch(es) · 12 check(s) · 4 pass · 4 fail · 2 warn · 2 skip
 
 FAIL  dc1-core-1  (2 failed, 1 warned, 2 passed of 6)
@@ -352,24 +352,24 @@ still a `SKIP`: "not checked" rather than an implied "there is room".
 
 ---
 
-## `nh snap`
+## `tt snap`
 
 **Read the switches and write down what they said, before you change anything.**
 
 ```text
-$ nh snap -i examples/docs-inventory.yaml --offline examples/offline -d dc1-core-1 --label pre -o runs
+$ tt snap -i examples/docs-inventory.yaml --offline examples/offline -d dc1-core-1 --label pre -o runs
 
-nh snap · pre · 2026-12-26T18:36:25+00:00 (offline)
+tt snap · pre · 2026-12-26T18:36:25+00:00 (offline)
 
   ok        dc1-core-1: 23/27 command(s), 20 fact group(s), 4 gap(s)
 snapshot: runs/2026-12-26T1836Z-snap-pre/snapshot.json
 run directory: runs/2026-12-26T1836Z-snap-pre
 
 after the change, either:
-  nh diff pre --now -i examples/docs-inventory.yaml -d dc1-core-1
+  tt diff pre --now -i examples/docs-inventory.yaml -d dc1-core-1
       what changed, no expectation file needed
-  nh expect --from runs/2026-12-26T1836Z-snap-pre/snapshot.json -o expected.yaml
-      then edit it and `nh verify`, to assert what the ticket promised
+  tt expect --from runs/2026-12-26T1836Z-snap-pre/snapshot.json -o expected.yaml
+      then edit it and `tt verify`, to assert what the ticket promised
 ```
 
 `23/27 command(s)` is not an error - four commands in the set are not available
@@ -381,9 +381,9 @@ successfully parsed into facts that can be compared later.
 Note what it tells you to do next. There are two ways on from here and the tool
 names both rather than assuming:
 
-- **`nh diff`** when you want to know *what changed*. No expectation file, no
+- **`tt diff`** when you want to know *what changed*. No expectation file, no
   editing, works for any change.
-- **`nh expect` → `nh verify`** when you want to assert *what the ticket
+- **`tt expect` → `tt verify`** when you want to assert *what the ticket
   promised*. More work, and the only one that catches "the change did not break
   anything, and also did not do anything".
 
@@ -392,18 +392,18 @@ against what it claimed it would do.
 
 ---
 
-## `nh expect`
+## `tt expect`
 
 **Draft an expectation file from a snapshot, for you to edit.**
 
 ```text
-$ nh expect --from runs/2026-12-26T1836Z-snap-pre/snapshot.json -o runs/expected.yaml
+$ tt expect --from runs/2026-12-26T1836Z-snap-pre/snapshot.json -o runs/expected.yaml
 
 wrote runs/expected.yaml
 
 Edit it: every line says what was already true. Change the ones the ticket
 changes, delete what it does not care about, then:
-  nh verify --expect runs/expected.yaml
+  tt verify --expect runs/expected.yaml
 ```
 
 The draft describes what was **already true**. That is the point: you do not
@@ -417,14 +417,14 @@ said means every line you did not touch is already correct.
 
 ---
 
-## `nh verify`
+## `tt verify`
 
 **Read the switches and check them against an expectation file.**
 
 ```text
-$ nh verify -i examples/docs-inventory.yaml --offline examples/offline -d dc1-core-1 --expect runs/expected.yaml --no-log
+$ tt verify -i examples/docs-inventory.yaml --offline examples/offline -d dc1-core-1 --expect runs/expected.yaml --no-log
 
-nh verify · read-back after the change
+tt verify · read-back after the change
 2026-12-26T18:36:25+00:00 · 1 switch(es) · 108 check(s) · 105 pass · 3 warn
 
 WARN  dc1-core-1  (0 failed, 3 warned, 105 passed of 108)
@@ -444,14 +444,14 @@ ticket to show the change did what it said.
 
 ---
 
-## `nh diff`
+## `tt diff`
 
 **What changed between two snapshots.**
 
 ```text
-$ nh diff pre post -o runs
+$ tt diff pre post -o runs
 
-nh diff · pre (2026-12-26T18:36:25+00:00) -> post (2026-12-26T18:36:25+00:00)
+tt diff · pre (2026-12-26T18:36:25+00:00) -> post (2026-12-26T18:36:25+00:00)
 1 switch(es) compared · 1 change(s) on 1
 
 dc1-core-1
@@ -475,7 +475,7 @@ command:
 ```
 
 Diff two captures taken a minute apart with any ordinary diff tool and every
-single command reports a difference, because the clock moved. `nh diff`
+single command reports a difference, because the clock moved. `tt diff`
 compares *parsed facts*, not text, so the banner is not in the comparison at
 all - along with uptimes, counters and every other field that changes on its
 own. What is left is what somebody did.
@@ -484,11 +484,11 @@ You do not need a second snapshot. `--now` reads the switches live and compares
 against a stored one:
 
 ```text
-$ nh diff pre --now -i examples/docs-inventory.yaml --offline examples/offline-after -d dc1-core-1 -o runs
+$ tt diff pre --now -i examples/docs-inventory.yaml --offline examples/offline-after -d dc1-core-1 -o runs
 
 run directory: runs/2026-12-26T1836Z-diff-now
 
-nh diff · pre (2026-12-26T18:36:25+00:00) -> now (2026-12-26T18:36:26+00:00)
+tt diff · pre (2026-12-26T18:36:25+00:00) -> now (2026-12-26T18:36:26+00:00)
 1 switch(es) compared · 1 change(s) on 1
 
 dc1-core-1
@@ -504,7 +504,7 @@ label.
 
 ---
 
-## `nh where`
+## `tt where`
 
 **Which switch and which port is this MAC, IP or hostname on.**
 
@@ -517,9 +517,9 @@ So every sighting is **placed**, and only `edge` - a front port with nothing
 switch-like behind it - means the device is there:
 
 ```text
-$ nh where -i examples/docs-inventory.yaml --offline examples/offline --site dc1 --no-log 0c:bc:fa:d2:01:01
+$ tt where -i examples/docs-inventory.yaml --offline examples/offline --site dc1 --no-log 0c:bc:fa:d2:01:01
 
-nh where · 5 switch(es) read · 1 target(s)
+tt where · 5 switch(es) read · 1 target(s)
 
 DIRECTION ONLY  0c:bc:fa:d2:01:01
                 not on any switch that was read: dc1-core-4 learned it over the fabric from fe-03. Look there
@@ -538,9 +538,9 @@ has no ARP table and ARP alone answers nothing. `show dvr host-entries` is read
 first:
 
 ```text
-$ nh where -i examples/docs-inventory.yaml --offline examples/offline --site dc2 --no-log 10.10.40.2
+$ tt where -i examples/docs-inventory.yaml --offline examples/offline --site dc2 --no-log 10.10.40.2
 
-nh where · 2 switch(es) read · 1 target(s)
+tt where · 2 switch(es) read · 1 target(s)
 
 FOUND           10.10.40.2 = 00:50:79:66:68:07 (DvR: dc2-ctrl-2; ARP: dc2-ctrl-2)
                 on dc2-ctrl-2 port 1/4 (I-SID 20040), from that node's own DvR host-entries - it learned the host on its own UNI port, so the port is real
@@ -560,15 +560,15 @@ Three things in that answer:
    nobody, so each knows only its own ports.
 
 Normally **one node per domain is enough**: a node that has paired with the
-domain holds what its peers distributed, and `nh where` stops there rather than
+domain holds what its peers distributed, and `tt where` stops there rather than
 logging in to the rest. It checks that from `show dvr members`, which prints
 `<resolved> out of <total>`. When those do not match, asking one node proves
 nothing:
 
 ```text
-$ nh where -i examples/docs-inventory.yaml --offline examples/offline --site dc2 -d dc2-ctrl-1 --no-log 10.10.40.2
+$ tt where -i examples/docs-inventory.yaml --offline examples/offline --site dc2 -d dc2-ctrl-1 --no-log 10.10.40.2
 
-nh where · 1 switch(es) read · 1 target(s)
+tt where · 1 switch(es) read · 1 target(s)
 
 INCOMPLETE      10.10.40.2
                 not in ARP, and not in DvR on the 1 node(s) asked - this DvR search was partial - only 1 of the domain's 2 DvR node(s) were asked. A node answers only for hosts on its own ports, so this is not absence
@@ -590,7 +590,7 @@ that was relayed, that is the node the path goes **through**, which in a domain
 with a BCB between its Controllers is a backbone switch with no host on it at
 all. The backbone table gives the `ADV-CONTROLLER`: the node that learned the
 host on its own UNI port and advertised it. When the search finds only a
-direction, `nh where` prints that name and says to ask it for the port.
+direction, `tt where` prints that name and says to ask it for the port.
 
 It is also the only source of a MAC when none of the nodes asked holds a host
 entry of its own for the address, which is the ordinary state anywhere but the
@@ -607,15 +607,15 @@ Office estates need nothing special - the IP resolves through the switches' own
 ARP and the MAC is placed by the forwarding tables, with no DvR step and no DvR
 caveats. The one requirement is that **something in the selection routes for the
 address**: a switch only has ARP for a subnet it is the gateway for. If your
-gateway is a firewall, give `nh where` the MAC instead, which needs no gateway.
+gateway is a firewall, give `tt where` the MAC instead, which needs no gateway.
 
 **ERS is one hop short.** There is no ERS forwarding-table parser, so when the
-trail ends at an ERS access switch `nh where` names that switch and says it
+trail ends at an ERS access switch `tt where` names that switch and says it
 cannot read it, rather than guessing.
 
 ---
 
-## `nh run`
+## `tt run`
 
 **Send one read-only show command to many switches.**
 
@@ -626,7 +626,7 @@ The interesting form is `--parse`, which turns the output into typed records
 and tables them, so you can sort and filter instead of reading thirty screens:
 
 ```text
-$ nh run -i examples/docs-inventory.yaml --offline examples/offline --site dc1 -c "show mlt" --parse \
+$ tt run -i examples/docs-inventory.yaml --offline examples/offline --site dc1 -c "show mlt" --parse \
        --field device,mlt_id,name,members,current_type --row-where admin_type=smlt --no-log
 
 DEVICE      MLT_ID  NAME                MEMBERS               CURRENT_TYPE
@@ -645,7 +645,7 @@ dc1-edge-9  200     f146                1/46                  smlt
 That is one line answering a question that is otherwise a careful read of five
 switches: *which MLTs are configured as SMLT, and what are they actually doing?*
 `dc1-core-1` and `dc1-core-2` say `admin_type=smlt` but `current_type=norm` -
-the same fault `nh preflight` fails on, found here by filtering.
+the same fault `tt preflight` fails on, found here by filtering.
 
 | Flag | Does |
 |---|---|
@@ -665,12 +665,12 @@ library before anything is sent - not by a word list in this tool.
 
 ---
 
-## `nh dns`
+## `tt dns`
 
 **Resolve many names or addresses at once.**
 
 ```text
-$ nh dns one.one.one.one dns.google
+$ tt dns one.one.one.one dns.google
 
 QUERY            RESULT            STATUS  COUNT
 ---------------  ----------------  ------  -----
@@ -684,7 +684,7 @@ And in reverse, which is the direction that gets used in practice - *what is
 registered in this subnet?*
 
 ```text
-$ nh dns --reverse 1.1.1.1 8.8.8.8
+$ tt dns --reverse 1.1.1.1 8.8.8.8
 
 QUERY    RESULT                                 STATUS  COUNT
 -------  -------------------------------------  ------  -----
@@ -706,50 +706,50 @@ or an address with two PTRs, is usually the thing you were looking for.
 ### A change window
 
 ```bash
-nh health   --site dc1 --list          # check the selection first
-nh health   --site dc1                 # what is already broken, before you touch it
-nh preflight --group wave-1            # is it safe to reboot these
-nh snap     --group wave-1 --label pre # the evidence, before
+tt health   --site dc1 --list          # check the selection first
+tt health   --site dc1                 # what is already broken, before you touch it
+tt preflight --group wave-1            # is it safe to reboot these
+tt snap     --group wave-1 --label pre # the evidence, before
 #   ... make the change ...
-nh diff     pre --now --group wave-1   # what actually changed
+tt diff     pre --now --group wave-1   # what actually changed
 ```
 
 Four commands, and the last one is the one you paste into the ticket. If the
 ticket needs a signed-off assertion rather than a changelog, swap the last step:
 
 ```bash
-nh expect --from runs/<run>/snapshot.json -o expected.yaml
+tt expect --from runs/<run>/snapshot.json -o expected.yaml
 #   ... edit expected.yaml: change what the ticket changes, delete the rest ...
-nh verify --group wave-1 --expect expected.yaml
+tt verify --group wave-1 --expect expected.yaml
 ```
 
 ### An upgrade, in waves
 
 ```bash
-nh health    --where upgrade_group=wave-1     # is the wave healthy to begin with
-nh preflight --where upgrade_group=wave-1     # can these reboot
-nh snap      --where upgrade_group=wave-1 --label pre-w1
+tt health    --where upgrade_group=wave-1     # is the wave healthy to begin with
+tt preflight --where upgrade_group=wave-1     # can these reboot
+tt snap      --where upgrade_group=wave-1 --label pre-w1
 #   ... upgrade ...
-nh diff      pre-w1 --now --where upgrade_group=wave-1
+tt diff      pre-w1 --now --where upgrade_group=wave-1
 ```
 
 Put `upgrade_group` in the inventory once and `--where` filters on it
-immediately. Nothing in `nh` knows what an upgrade group is.
+immediately. Nothing in `tt` knows what an upgrade group is.
 
 ### Somebody asks where a device is
 
 ```bash
-nh where --site dc1 00:50:79:aa:bb:cc     # a MAC, in any spelling
-nh where --site dc1 10.7.35.10            # an IP: DvR first, then ARP
-nh where --site dc1 -f macs.txt           # a pasted column of them
+tt where --site dc1 00:50:79:aa:bb:cc     # a MAC, in any spelling
+tt where --site dc1 10.7.35.10            # an IP: DvR first, then ARP
+tt where --site dc1 -f macs.txt           # a pasted column of them
 ```
 
 ### Something is wrong and you do not know what
 
 ```bash
-nh health --site dc1                              # start here
-nh run --site dc1 -c "show isis adjacencies" --parse --row-where state=DOWN
-nh diff last --now --site dc1                      # changed since the last snapshot?
+tt health --site dc1                              # start here
+tt run --site dc1 -c "show isis adjacencies" --parse --row-where state=DOWN
+tt diff last --now --site dc1                      # changed since the last snapshot?
 ```
 
 ---
@@ -758,9 +758,9 @@ nh diff last --now --site dc1                      # changed since the last snap
 
 Parsing is [`fabric-weft`](https://github.com/timoooonnn-s/fabric-engine-parser),
 a separate library of frozen dataclass parsers for Fabric Engine show commands.
-`nh` does not parse anything itself: it selects switches, runs read-only
+`tt` does not parse anything itself: it selects switches, runs read-only
 commands, turns records into facts, and judges them.
 
-If a command has no parser, `nh` says so and the check becomes a `SKIP`, which
+If a command has no parser, `tt` says so and the check becomes a `SKIP`, which
 becomes `INCOMPLETE`. It does not guess, and it does not quietly pass.
 

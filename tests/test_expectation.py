@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 import yaml
 
-from nethelp.tools.statecheck.expectation import Expectation, ExpectationError
+from telltale.tools.statecheck.expectation import Expectation, ExpectationError
 
 MINIMAL = {
     "schema": 1,

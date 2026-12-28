@@ -5,10 +5,10 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
-from nethelp.core.facts import Facts
-from nethelp.core.model import Status
-from nethelp.core.runners import RunnerFactory
-from nethelp.tools.statecheck.health import health_device, health_fabric
+from telltale.core.facts import Facts
+from telltale.core.model import Status
+from telltale.core.runners import RunnerFactory
+from telltale.tools.statecheck.health import health_device, health_fabric
 
 from .conftest import CAPTURES, DVR4, FABRIC4, LAB, read
 

@@ -17,21 +17,21 @@ from pathlib import Path
 
 import pytest
 
-from nethelp.cli import build_parser
+from telltale.cli import build_parser
 
 DOCS = Path(__file__).resolve().parent.parent / "docs" / "commands.md"
 README = Path(__file__).resolve().parent.parent / "README.md"
 
-#: Lines in the page that show a command being run, e.g. `$ nh health --site dc1`.
-INVOCATION = re.compile(r"^\$ (nh .+?)(?: \\)?$", re.MULTILINE)
+#: Lines in the page that show a command being run, e.g. `$ tt health --site dc1`.
+INVOCATION = re.compile(r"^\$ (tt .+?)(?: \\)?$", re.MULTILINE)
 
 
 def invocations() -> list[str]:
     text = DOCS.read_text()
     found: list[str] = []
     # A wrapped invocation ends in a backslash and continues on the next line.
-    for block in re.split(r"\n(?=\$ nh )", text):
-        if not block.startswith("$ nh "):
+    for block in re.split(r"\n(?=\$ tt )", text):
+        if not block.startswith("$ tt "):
             continue
         line = block.split("\n\n", 1)[0]
         found.append(" ".join(part.rstrip("\\").strip() for part in line.splitlines())[2:])
@@ -45,10 +45,10 @@ def test_the_page_actually_contains_the_examples() -> None:
 
 @pytest.mark.parametrize("command", invocations(), ids=lambda c: c.split()[1])
 def test_every_example_invocation_still_parses(command: str) -> None:
-    """Each `$ nh ...` on the page is accepted by the real CLI.
+    """Each `$ tt ...` on the page is accepted by the real CLI.
 
     This is what catches a renamed or moved flag. `--allow-skips` lived on
-    `nh verify` alone while `nh health` printed advice to use it, which is the
+    `tt verify` alone while `tt health` printed advice to use it, which is the
     exact failure this test exists for.
     """
     argv = shlex.split(command)[1:]
@@ -64,7 +64,7 @@ def test_every_command_is_documented() -> None:
     tools = set(re.findall(r"^    ([a-z]+)$", body, re.MULTILINE))
     assert tools, "no subcommands found in the help text; this test needs rewriting"
     page = DOCS.read_text()
-    undocumented = sorted(t for t in tools if f"## `nh {t}`" not in page)
+    undocumented = sorted(t for t in tools if f"## `tt {t}`" not in page)
     assert not undocumented, f"docs/commands.md has no section for: {undocumented}"
 
 

@@ -17,7 +17,7 @@ below - no parser reads them, so a copy here would be weight with no evidence
 in it.
 
 Each file is named as `fabric-engine-parser` names it - spaces to `_`, hyphens
-kept. `nethelp.core.runners.CaptureRunner` reads both that spelling and
+kept. `telltale.core.runners.CaptureRunner` reads both that spelling and
 `command_slug()`'s, because the library disagrees with itself; see its
 docstring.
 

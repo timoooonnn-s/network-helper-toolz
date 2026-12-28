@@ -7,11 +7,11 @@ import copy
 import pytest
 import yaml
 
-from nethelp.core.collect import collect_one
-from nethelp.tools.statecheck.commands import DEFAULT_GROUPS, asks_for
-from nethelp.tools.statecheck.expectation import Expectation
-from nethelp.tools.statecheck.seed import seed_expectation
-from nethelp.tools.statecheck.snapshot import Snapshot, build_snapshot
+from telltale.core.collect import collect_one
+from telltale.tools.statecheck.commands import DEFAULT_GROUPS, asks_for
+from telltale.tools.statecheck.expectation import Expectation
+from telltale.tools.statecheck.seed import seed_expectation
+from telltale.tools.statecheck.snapshot import Snapshot, build_snapshot
 
 from .conftest import LAB, SPARSE, node
 

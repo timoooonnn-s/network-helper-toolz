@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from nethelp.core.conventions import check_isid, isid_for_vlan, load, vlan_note
+from telltale.core.conventions import check_isid, isid_for_vlan, load, vlan_note
 
 
 def test_the_data_file_is_found_and_the_dispute_is_flagged():
