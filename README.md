@@ -81,7 +81,7 @@ can reproduce any of it from a clone with no switches and no network.
 | **Keep the evidence** | A timestamped run directory per run: summary, log, parsed facts, and every switch's verbatim output. `show running-config` deliberately excluded, because it carries SNMP and RADIUS secrets |
 | **Compare two points in time** | Parsed facts, not text - so the execution-time banner, uptimes and counters are not in the comparison. `--now` re-reads the switches and compares against a stored snapshot |
 | **Assert what a ticket promised** | Seeded from a snapshot so you edit rather than write, then checked line by line with the command each finding came from |
-| **Locate an end device** | MAC, IP or hostname, in any spelling, one or forty. Places every sighting and never reports a direction as a location |
+| **Locate an end device** | MAC, IP or hostname, in any spelling, one or forty. Places every sighting, never reports a direction as a location, and follows a direction to the one switch it names |
 | **Ask many switches one question** | Any read-only show command, optionally parsed into one table you can filter by row and export as CSV or JSON |
 | **Resolve names in bulk** | From arguments, a file, a pipe, a CIDR or the inventory itself, forward or reverse |
 | **Select switches by anything** | Name, glob, site, role, group, platform, or any column or `data:` key you put in the inventory - `--where upgrade_group=wave-2` needs no code change |
@@ -104,13 +104,18 @@ forwards**, not where the device is. Reading a MAC table and believing the
 first hit is how you end up at the wrong patch panel. So every sighting is
 placed, and only `edge` - a front port with nothing switch-like behind it -
 means the device is there. Everything else is reported as a direction **and
-names the next place to look**.
+names the next place to look**. When that place is a switch in the inventory, `tt where`
+reads it, and only it: one switch per hop, at most three hops and ten extra
+switches by default. The fabric has already named the switch, so nothing is
+swept.
 
 In a DvR estate an IP is resolved through `show dvr host-entries` before ARP,
 because only the Controllers route and an edge switch has no ARP table.
-Normally one node per domain is enough, and when it is not, the answer is
-`INCOMPLETE` rather than `NOT FOUND` - an empty answer from one DvR node reads
-exactly like "no such host".
+Normally one node per domain is enough, and then only that node's host table
+is read. When it is not, the answer is `INCOMPLETE` rather than `NOT FOUND` -
+an empty answer from one DvR node reads exactly like "no such host". A MAC is
+looked up in DvR as well, and with no DvR node in the selection, one switch of
+the inventory's Controller role is asked.
 
 Full detail, with real output for every case:
 **[docs/commands.md#tt-where](docs/commands.md#tt-where)**.

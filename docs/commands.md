@@ -531,6 +531,72 @@ that MAC over the fabric from `fe-03`, so `fe-03` is where to ask next. (The
 name comes from the switch's own `DEST-SYSNAME`, which is why it is the
 switch's hostname rather than the inventory's name for it.)
 
+### Following a direction
+
+A direction usually names the next switch: a `fabric` row names the BEB that
+learned the MAC, a `behind-switch` row names the LLDP neighbour. So when the
+answer is a direction, `tt where` reads **that switch, and only that one**.
+There is no sweep, because the fabric has already said where to look. Start
+from any one switch you can reach:
+
+```text
+$ tt where -i examples/docs-inventory.yaml --offline examples/offline -d dc3-leaf-1 --no-log 00:50:79:66:68:07
+
+tt where · 1 switch(es) read, 1 more followed · 1 target(s)
+
+FOUND           00:50:79:66:68:07
+                on dc3-leaf-2 port 1/4 (VLAN 40)
+                followed: dc3-leaf-1 learned it over the fabric from fe-02 -> read dc3-leaf-2
+
+```
+
+When the switch it was sent to has nothing better, that is said too, rather
+than "look there" about a switch that has already answered:
+
+```text
+$ tt where -i examples/docs-inventory.yaml --offline examples/offline -d dc1-core-4 --no-log 0c:bc:fa:d2:01:01
+
+tt where · 1 switch(es) read, 1 more followed · 1 target(s)
+
+DIRECTION ONLY  0c:bc:fa:d2:01:01
+                dc1-core-3's own address: dc1-core-4 learned it over the fabric from fe-03, and dc1-core-3 holds it as its own
+                followed: dc1-core-4 learned it over the fabric from fe-03 -> read dc1-core-3
+
+```
+
+What keeps it from becoming a sweep:
+
+| Limit | Default | |
+|---|---|---|
+| `--max-hops N` | 3 | rounds; each round reads only the switches the last one named |
+| `--follow-limit N` | 10 | extra switches in all. Forty MACs pointing at forty BEBs stop here, and the report names the ones it did not read |
+| `--exclude GLOB` | | still wins over a pointer |
+| `--no-follow` | | read the selection and nothing else |
+
+A followed switch is taken from the **whole inventory**, not only the
+selection, because the switch a MAC table points at is usually outside it.
+It is read with the same MAC-table and topology commands as the rest.
+`--dry-run` cannot list those switches, because nobody knows which they are
+until the selection has answered. It says how many there could be at most.
+
+**The name is the catch.** A switch names its neighbour by the neighbour's
+**system name** (`fe-02`), not by the inventory's name for it (`dc3-leaf-2`).
+`tt where` matches the pointer against the inventory name, ignoring case and a
+domain, and against a `sysname` key under `data:`:
+
+```yaml
+  - name: dc3-leaf-2
+    host: 192.0.2.32
+    data: {sysname: fe-02}
+```
+
+Where an estate keeps both names the same, nothing has to be added. A pointer
+that matches no device is reported as `not followed`, with the line to add.
+One that matches two devices is not guessed at, unless exactly one of them is
+in the same site as the switch that named it. A forwarding table points within
+its own fabric, and labs reuse `fe-01` across fabrics constantly. An ERS switch
+is named and not read.
+
 ### In a DvR estate
 
 In a DvR estate the Controllers hold the routing interfaces, so an edge switch
@@ -582,6 +648,68 @@ patch panel that never had the device. The two notes separate the two problems,
 because "select more switches" is the wrong advice when DvR distribution is the
 thing that is down.
 
+#### Which nodes' host tables are read
+
+`show dvr host-entries` on a Controller is the big DvR read: every host in the
+domain. So it is read from as few nodes as possible. Every selected switch
+answers `show dvr members` first, which is small, and which says both which
+switches are in a domain and which of them have paired with all of it. One
+such node per domain is enough, and only its host tables are read. A node is
+read itself only when nothing that answers for its domain lists it. That is
+the lab's state above, so there both Controllers are read.
+
+A switch with no DvR instance answers `There is no DVR instance.` That is not
+an error, and it is not counted as a DvR node that was asked. Before
+2026-12-28 it was. On a live `--site` run, every switch outside the domain
+then counted towards the domain's member total, and a search that had reached
+part of the domain could pass for one that had reached all of it.
+
+#### When nothing selected is in DvR
+
+Start from the few switches you know and DvR is still asked. **One** switch
+with the inventory's Controller role, the selection's own site first:
+
+```text
+$ tt where -i examples/docs-inventory.yaml --offline examples/offline -d dc1-core-1 --no-log 10.10.40.1
+
+tt where · 1 switch(es) read, 1 more followed · 1 target(s)
+
+  note: no DvR node in the selection, so dc2-ctrl-1 (role controller) was asked for DvR
+
+FOUND           10.10.40.1 = 00:50:79:66:68:06 (DvR: dc2-ctrl-1; ARP: dc2-ctrl-1)
+                on dc2-ctrl-1 port 1/4 (I-SID 20040), from that node's own DvR host-entries - it learned the host on its own UNI port, so the port is real
+                note: this DvR search was partial - only 1 of the domain's 2 DvR node(s) were asked. A node answers only for hosts on its own ports, so this is not absence
+                note: dc2-ctrl-1 has paired with no other DvR node (Remote: 0 out of 0), so each knows only its own ports. In a working domain one node answers for all of them - this one is not distributing
+
+```
+
+In a paired domain that one switch answers for all of it. In this lab it
+cannot, and the answer says so rather than reading the rest. tt does not go on
+to read every switch with the role either, because nothing parsed says which
+domain a switch is in, and counting another domain's Controller as asked would
+turn a partial search into a complete-looking one.
+
+The role is the inventory's, never the hostname's: the function segment of a
+name is not trusted, and where Controllers sit per site type is not written
+down. `--dvr-role` changes the value (globs allowed). `--no-follow` turns the
+seeding off along with the rest of the following.
+
+#### A MAC, from DvR
+
+A DvR host row carries the MAC as well as the address, so a MAC query is looked
+up there too. It isn't when the forwarding tables already put it on a port:
+
+```text
+$ tt where -i examples/docs-inventory.yaml --offline examples/offline --site dc2 --no-log 00:50:79:66:68:07
+
+tt where · 2 switch(es) read · 1 target(s)
+
+FOUND           00:50:79:66:68:07 = 10.10.40.2 (DvR: dc2-ctrl-2)
+                on dc2-ctrl-2 port 1/4 (I-SID 20040), from that node's own DvR host-entries - it learned the host on its own UNI port, so the port is real
+                note: dc2-ctrl-1, dc2-ctrl-2 have paired with no other DvR node (Remote: 0 out of 0), so each knows only its own ports. In a working domain one node answers for all of them - this one is not distributing
+
+```
+
 #### Who learned the host, as against which way it is
 
 `show dvr backbone-entries` is read alongside the host table, and it answers a
@@ -590,7 +718,10 @@ that was relayed, that is the node the path goes **through**, which in a domain
 with a BCB between its Controllers is a backbone switch with no host on it at
 all. The backbone table gives the `ADV-CONTROLLER`: the node that learned the
 host on its own UNI port and advertised it. When the search finds only a
-direction, `tt where` prints that name and says to ask it for the port.
+direction, `tt where` reads that node, the same way it follows a MAC table's
+pointer. Its own host row names the port. The next hop is followed only when no
+Controller is named, so a relayed entry never sends anyone to the BCB in
+between.
 
 It is also the only source of a MAC when none of the nodes asked holds a host
 entry of its own for the address, which is the ordinary state anywhere but the

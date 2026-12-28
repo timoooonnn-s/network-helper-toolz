@@ -373,6 +373,9 @@ class Trace:
     note: str = ""
     """Why there is no answer, when there is none."""
 
+    hops: list[Any] = field(default_factory=list)
+    """The `follow.Hop`s: each pointer offered, and whether it was followed."""
+
     dvr: Any = None
     """The `DvrSearch` for an IP target, when there was one.
 
@@ -419,9 +422,21 @@ class Trace:
         if self.dvr_location is not None:
             return "found"
         if best is None:
+            # DvR knows the host and names who has it: that is a direction,
+            # and "not found" would contradict the note printed under it.
+            if self.dvr is not None and (self.dvr.owners or self.dvr.hits):
+                return "direction only"
             # Never "not found" from a search that did not cover the estate.
             return "incomplete" if self.dvr_incomplete else "not found"
         return "direction only"
+
+    def _reached(self, sighting: Sighting) -> str | None:
+        """The inventory switch this sighting's pointer led to, if it was read."""
+        name = (sighting.behind or "").strip().lower()
+        for hop in self.hops:
+            if hop.read and not hop.why and hop.pointer.strip().lower() == name:
+                return str(hop.node)
+        return None
 
     def summary(self) -> str:
         """One sentence a human can act on."""
@@ -437,6 +452,12 @@ class Trace:
             pointers = sorted(
                 {h.points_at for h in (self.dvr.hits if self.dvr else ()) if h.points_at}
             )
+            if self.dvr is not None and self.dvr.owners:
+                # The note under it names the owner; this says why it matters.
+                return (
+                    "known to DvR, but on no switch that was read - the node that owns it "
+                    "names the port in its own host table"
+                )
             if pointers:
                 return (
                     f"not on any switch that was read. DvR points at {', '.join(pointers)} - "
@@ -461,6 +482,22 @@ class Trace:
             if best.neighbour_descr:
                 tail += f", LLDP there says {best.neighbour_descr!r}"
             return f"on {where}{tail}"
+        reached = self._reached(best)
+        if reached is not None:
+            # The switch the direction named was followed and read, so "look
+            # there" would send someone to a switch that has already answered.
+            # Say what it answered.
+            own = [s for s in self.sightings if s.device == reached]
+            if any(s.placement in (Placement.SELF, Placement.CPU) for s in own):
+                return (
+                    f"{reached}'s own address: {best.device} learned it over the fabric from "
+                    f"{best.behind}, and {reached} holds it as its own"
+                )
+            if not own:
+                return (
+                    f"{best.device} points at {best.behind}, but {reached} was read and has "
+                    f"no entry for it - aged out there, or {best.device}'s entry is stale"
+                )
         if best.placement is Placement.BEHIND_SWITCH:
             return (
                 f"behind {best.behind or 'a switch'}, through {best.device} port {best.port}"

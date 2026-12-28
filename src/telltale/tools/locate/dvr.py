@@ -23,6 +23,7 @@ caller may only print NOT FOUND when it is true.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -309,16 +310,70 @@ def _sighting(device: str, entry: Any) -> BackboneSighting:
     )
 
 
-def carries_dvr(facts: Facts) -> bool:
-    """Whether this node is in a DvR domain at all.
+#: The whole answer of a switch that is in no DvR domain.
+_NO_INSTANCE = re.compile(r"^\s*There is no DVR instance\.?\s*$", re.IGNORECASE | re.MULTILINE)
 
-    A node with no domain answers `There is no DVR instance.`, which parses to
-    no records - indistinguishable from a domain that simply holds no hosts.
-    So the test is whether the command was answered without error, not whether
-    it produced rows: a Controller whose hosts are all on its peer is still a
-    DvR node, and still has to be counted as asked.
+
+def answered(facts: Facts, command: str) -> bool:
+    """Whether `command` came back from a switch that has a DvR instance.
+
+    A switch in no domain answers `There is no DVR instance.` That is not an
+    error, so the command comes back, and it parses to no records. Exactly the
+    same as a Controller whose hosts are all on its peer. Counting it as asked
+    was a bug: on a live `--site` run every non-DvR switch counted towards the
+    domain's member total, and a search that had reached part of the domain
+    could pass for one that had reached all of it.
     """
-    return facts.has(COMMAND)
+    text = facts.capture.text(command)
+    return text is not None and not _NO_INSTANCE.search(text)
+
+
+def carries_dvr(facts: Facts) -> bool:
+    """Whether this node's own DvR host table was read.
+
+    Not whether it produced rows: a Controller whose hosts are all on its peer
+    is still a DvR node, and still has to be counted as asked.
+    """
+    return answered(facts, COMMAND)
+
+
+def is_dvr_node(facts: Facts) -> bool:
+    """Whether this node is in a DvR domain, from whatever DvR output was read.
+
+    `show dvr members` is enough: a member always lists at least itself.
+    """
+    return bool(facts.records(MEMBERS)) or carries_dvr(facts)
+
+
+def sources(facts_by_device: dict[str, Facts]) -> list[str]:
+    """The DvR nodes whose host tables have to be read, and no more.
+
+    A node that has resolved the whole domain holds what every member
+    distributed, so ONE such node per domain answers for all of them. That is
+    the difference between reading one Controller's host table and reading
+    every Controller's. A domain is told apart by the members its authoritative
+    node lists. A node that is not authoritative is read itself, unless an
+    authoritative node already lists it.
+    """
+    nodes = [(d, f) for d, f in sorted(facts_by_device.items()) if is_dvr_node(f)]
+    chosen: list[str] = []
+    covered: set[str] = set()
+    for device, facts in nodes:
+        if not sees_whole_domain(facts):
+            continue
+        names = member_names({device: facts})
+        if names and names <= covered:
+            continue
+        chosen.append(device)
+        covered |= names
+    for device, facts in nodes:
+        if device in chosen or sees_whole_domain(facts):
+            continue
+        own = member_names({device: facts})
+        if own and own <= covered:
+            continue
+        chosen.append(device)
+    return chosen
 
 
 def domain_size(facts_by_device: dict[str, Facts]) -> int | None:
@@ -377,8 +432,25 @@ def member_names(facts_by_device: dict[str, Facts]) -> set[str]:
     }
 
 
-def search(facts_by_device: dict[str, Facts], address: str, unread: tuple[str, ...]) -> DvrSearch:
-    """Ask every DvR node that was read, and say what was left unasked."""
+def search(
+    facts_by_device: dict[str, Facts],
+    address: str,
+    unread: tuple[str, ...],
+    *,
+    by_mac: bool = False,
+) -> DvrSearch:
+    """Ask every DvR node that was read, and say what was left unasked.
+
+    `by_mac` matches the rows on their MAC instead of their IP. A host table
+    row carries both, so a MAC query gets the host's address, its owner and,
+    from the owner, its port, the same way an IP query does.
+    """
+
+    def wanted(entry: Any) -> bool:
+        if by_mac:
+            return (getattr(entry, "mac_address", "") or "").lower() == address
+        return (getattr(entry, "address", "") or "") == address
+
     hits: list[DvrHit] = []
     backbone: list[BackboneSighting] = []
     asked: list[str] = []
@@ -393,10 +465,10 @@ def search(facts_by_device: dict[str, Facts], address: str, unread: tuple[str, .
         elif is_island(facts):
             alone.append(device)
         for entry in facts.records(COMMAND):
-            if (getattr(entry, "address", "") or "") == address:
+            if wanted(entry):
                 hits.append(_hit(device, entry))
         for entry in facts.records(BACKBONE):
-            if (getattr(entry, "address", "") or "") == address:
+            if wanted(entry):
                 backbone.append(_sighting(device, entry))
 
     # A node's `next_hop` is a system name as the SWITCH spells it, which is

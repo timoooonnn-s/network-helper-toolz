@@ -102,6 +102,65 @@ show dvr host-entries
 relays rather than owns is what produces an `ADV-CONTROLLER` that is not the
 `NEXT HOP`, and no capture anywhere has one.
 
+### For `tt where` following a direction (added 2026-12-28)
+
+`tt where` now reads the switch a MAC table points at, one per hop. Three
+things about that are unproven, and each is one paste away.
+
+**1. The filtered forms, so a hop does not pull a whole table.** Every hop
+reads the full `show vlan mac-address-entry` and `show i-sid
+mac-address-entry`. On `gx-11-s74-wa` the I-SID table alone is 12,000 lines,
+for one MAC. VOSS can filter both by MAC, but I have not seen the exact syntax
+or the output, so nothing uses them. The `?` lines print the switch's own help,
+which settles the spelling. Use one MAC that is in the table and one that is
+not:
+
+```text
+terminal more disable
+show vlan mac-address-entry ?
+show i-sid mac-address-entry ?
+show dvr host-entries ?
+show vlan mac-address-entry mac <a MAC that is there>
+show vlan mac-address-entry mac <a MAC that is not>
+show i-sid mac-address-entry mac <a MAC that is there>
+show i-sid mac-address-entry mac <a MAC that is not>
+```
+
+If the `?` output shows another spelling, use that one instead and say so. For
+`show dvr host-entries`, `ipv4 <address>` was used by hand on the lab on
+2026-12-26 but never saved. That one, and a MAC filter if `?` lists one, from
+any DvR Controller.
+
+**2. A real production two-hop chase.** The repository's only two-hop case is
+the dojo fabric4 pair, two lab switches next to each other. One `tt where` from
+production is enough to capture both ends, because a live run writes every
+switch it reads to `raw/`, the followed one included:
+
+```bash
+tt where -d gx-11-s74-wa <the notebook's MAC> -o runs/
+#   -> runs/<stamp>-where-.../raw/gx-11-s74-wa/  and  raw/<the BEB it followed to>/
+```
+
+Send back the whole run directory. If it says `not followed: no inventory
+device is named ...`, that is the answer to a question too: it means your
+inventory names differ from the switches' system names, and the fix is the
+`sysname:` key that line suggests. Say whether it did.
+
+**3. The vIST peer's name.** In `gx-11-s74-wa`'s I-SID table, every
+`IST_PEER` row has an empty `DEST-SYSNAME`, so a MAC seen only on the peer's
+leg names no switch, and `tt where` cannot follow it. `show virtual-ist` gives
+the peer's address on the vIST VLAN, not its management address. From the same
+switch:
+
+```text
+show virtual-ist
+show isis adjacencies
+show lldp neighbor
+```
+
+That shows whether anything a switch prints links its vIST peer to a name the
+inventory knows.
+
 ### Sending it back
 
 One terminal log of the whole session is fine - do not split it by hand. The
@@ -125,6 +184,9 @@ had to be reconstructed, which makes it evidence of a header and nothing else.
 | `show dvr backbone-entries` with `ADV-CONTROLLER` ≠ `NEXT HOP` | `tt where` naming the node that **learned** a host rather than the path to it. Covered today only by `tests/reconstructed/` |
 | `show dvr host-entries` with `Remote:` > 0 | the rule that only `NEXT HOP` == the answering node means a real access port. Written from documentation and a reconstruction |
 | `show dvr members` reading `<n> out of <n>` | `tt where` reading one switch and stopping, instead of asking every node. Only the failing form has ever been seen |
+| `show vlan/i-sid mac-address-entry mac <mac>` | a followed hop reading one row instead of the whole table |
+| one live `tt where` run that followed a hop | the first production two-hop fixture, and whether `sysname:` is needed in your inventory at all |
+| `show virtual-ist` next to an I-SID table with `IST_PEER` rows | following a MAC seen only on the vIST peer's leg |
 | `show dvr routes` with a `TYPE` of `E` or `R` | the two row types the legend documents and no capture has ever produced |
 | an `enable` DvR interface whose subnet is missing from `show dvr routes` | brings back a comparison this suite deliberately does not have - see the DvR section at the end of this file |
 

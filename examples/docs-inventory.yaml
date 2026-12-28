@@ -7,6 +7,12 @@
 #     tt health -i examples/docs-inventory.yaml --offline examples/offline --site dc1
 #
 # dc1-core-1..4 are a four-node GNS3 fabric (FE 9.4.0.0).
+# dc3-leaf-1..2 are the dojo fabric4 pair, for following a direction in `tt where`.
+#
+# `sysname` is how a switch names itself, which is what another switch's MAC
+# table names it by. It is only needed where that differs from the inventory
+# name, as it does here: dc1-core-2 calls itself fe-02.
+#
 # dc1-edge-9 is a real VSP7254 on VOSS 8.10 with only six commands captured,
 # which is why it shows up as a switch with gaps rather than a healthy one.
 devices:
@@ -17,7 +23,7 @@ devices:
     role: core
     release: "9.4.0.0"
     groups: [fabric, wave-1]
-    data: {upgrade_group: wave-1, rack: A1}
+    data: {upgrade_group: wave-1, rack: A1, sysname: fe-01}
   - name: dc1-core-2
     host: 192.0.2.12
     platform: voss
@@ -25,7 +31,7 @@ devices:
     role: core
     release: "9.4.0.0"
     groups: [fabric, wave-1]
-    data: {upgrade_group: wave-1, rack: A2}
+    data: {upgrade_group: wave-1, rack: A2, sysname: fe-02}
   - name: dc1-core-3
     host: 192.0.2.13
     platform: voss
@@ -33,7 +39,7 @@ devices:
     role: edge
     release: "9.4.0.0"
     groups: [fabric, wave-2]
-    data: {upgrade_group: wave-2, rack: B1}
+    data: {upgrade_group: wave-2, rack: B1, sysname: fe-03}
   - name: dc1-core-4
     host: 192.0.2.14
     platform: voss
@@ -41,7 +47,7 @@ devices:
     role: edge
     release: "9.4.0.0"
     groups: [fabric, wave-2]
-    data: {upgrade_group: wave-2, rack: B2}
+    data: {upgrade_group: wave-2, rack: B2, sysname: fe-04}
   - name: dc1-edge-9
     host: 192.0.2.19
     platform: voss
@@ -58,7 +64,7 @@ devices:
     role: controller
     release: "9.4.0.0"
     groups: [dvr]
-    data: {upgrade_group: wave-1, rack: D1}
+    data: {upgrade_group: wave-1, rack: D1, sysname: fe-01}
   - name: dc2-ctrl-2
     host: 192.0.2.22
     platform: voss
@@ -66,4 +72,23 @@ devices:
     role: controller
     release: "9.4.0.0"
     groups: [dvr]
-    data: {upgrade_group: wave-1, rack: D2}
+    data: {upgrade_group: wave-1, rack: D2, sysname: fe-02}
+  # A third site: the dojo fabric4 pair, for `tt where` following a direction.
+  # They call themselves fe-01 and fe-02 too, as labs do; the site tells them
+  # apart from dc1-core-1 and -2.
+  - name: dc3-leaf-1
+    host: 192.0.2.31
+    platform: voss
+    site: dc3
+    role: edge
+    release: "9.4.0.0"
+    groups: [fabric]
+    data: {upgrade_group: wave-3, rack: E1, sysname: fe-01}
+  - name: dc3-leaf-2
+    host: 192.0.2.32
+    platform: voss
+    site: dc3
+    role: edge
+    release: "9.4.0.0"
+    groups: [fabric]
+    data: {upgrade_group: wave-3, rack: E2, sysname: fe-02}
