@@ -33,6 +33,15 @@ from __future__ import annotations
 import dataclasses
 
 import pytest
+from fabric_weft.parsers.dvr import (
+    DvrBackboneEntry,
+    DvrBackboneMember,
+    DvrHostEntry,
+    DvrInterface,
+    DvrMember,
+    DvrRoute,
+    DvrSummary,
+)
 from fabric_weft.parsers.interfaces import PortErrors, PortIsid, PortName, PortState
 from fabric_weft.parsers.ip import ArpEntry, IpInterface
 from fabric_weft.parsers.isid import SpbmIsid
@@ -42,7 +51,7 @@ from fabric_weft.parsers.mlt import LacpParticipant, LacpPort, Mlt, SmltMlt, Vir
 from fabric_weft.parsers.optics import OpticsConfig
 from fabric_weft.parsers.storage import FlashUsage
 from fabric_weft.parsers.system import Software, SysInfo
-from fabric_weft.parsers.vlacp import VlacpInterface
+from fabric_weft.parsers.vlacp import VlacpGlobal, VlacpInterface
 
 #: record -> the attributes nethelp's checks read off it, and who reads them.
 READS: dict[type, dict[str, str]] = {
@@ -87,6 +96,55 @@ READS: dict[type, dict[str, str]] = {
         "monitoring": "health - DDM monitoring, off from the factory",
         "traps_send": "health - on from the factory, which is the trap",
         "traps_will_arrive": "health - both of the above, as a property",
+    },
+    VlacpGlobal: {
+        "enabled": "health - the switch-wide setting that silences every port",
+    },
+    # DvR. None of these was pinned until 2026-12-28, including the reads the
+    # DvR checks were built on: this file was written for the vIST names and
+    # stopped there. Every one is read through `getattr` with a default, so a
+    # rename in fabric-weft takes a check out without failing anything.
+    DvrSummary: {
+        "up": "health - True / False / None, and None is not False",
+        "role": "health, where - Controller or Leaf, named in the finding",
+        "domain_id": "health",
+        "operational_state": "health - the switch's own word, for the detail line",
+    },
+    DvrMember: {
+        "system_name": "where - the switch's own spelling of a node's name",
+        "resolved_here": "health, where - how many this node has paired with",
+        "declared_total": "health, where - the domain's own count; NEVER len(records)",
+    },
+    DvrBackboneMember: {
+        "home_resolved": "health - this node's own AREA, not its domain",
+        "home_total": "health",
+    },
+    DvrHostEntry: {
+        "address": "where",
+        "mac_address": "where",
+        "port": "where - real only on the node's own entry; see owned_here",
+        "next_hop": "where - a direction, and the name of the node to ask next",
+        "l2_isid": "where",
+        "domain_id": "where",
+        "entry_type": "where - LOCAL is the switch's own gateway address",
+        "owned_here": "where - THE test for whether `port` is an access port",
+    },
+    DvrInterface: {
+        "address": "health - the switch's own address IN the subnet, not the network",
+        "mask": "health - with the address, the subnet to look for in the routes",
+        "l2_isid": "health - named in the finding",
+        "admin_enabled": "health - a disabled interface is not expected to be advertised",
+    },
+    DvrRoute: {
+        "destination": "health - the NETWORK, which is why the interface is converted",
+        "mask": "health",
+    },
+    DvrBackboneEntry: {
+        "address": "where",
+        "mac_address": "where - the only MAC when no node asked holds a host entry",
+        "l2_isid": "where",
+        "adv_controller": "where - the node that LEARNED the host, not the path to it",
+        "next_hop": "where - deliberately not treated as a node to ask",
     },
     VlacpInterface: {
         "port": "health",
