@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Pack network-helper-toolz - and fabric-weft, which it cannot install without - into
-ONE self-extracting text file, for a host with no index and no git.
+"""Pack network-helper-toolz - this repository and nothing else - into ONE self-extracting
+text file, for a host with no index and no git.
 
-    python3 tools/make-bundle.py            ->  dist/network-helper-toolz-bundle-<version>-
-                                                fabric-weft-<its version>.py
+    python3 tools/make-bundle.py            ->  dist/network-helper-toolz-bundle-<version>.py
     python3 tools/make-bundle.py --force    ->  replace a bundle of the same name
     python3 tools/make-bundle.py --out DIR  ->  write it to DIR instead of dist/
 
@@ -11,13 +10,29 @@ This exists because the production runtime is a company RHEL host with no intern
 only an internal pip mirror that does not carry fabric-weft. `pip install -e` is not a
 thing you can do there, so without a bundle the suite does not run where it is needed.
 
-The file name carries both versions (__version__ in src/nethelp/__init__.py and in
-fabric-weft's, each matching its pyproject.toml), so bump one before shipping changed
-contents: two different bundles must never share a name, or someone installs the wrong one.
+**fabric-weft is not in here.** It is its own repository with its own bundle, built there
+and unpacked into its own folder beside this one:
 
-fabric-weft is read from the sibling checkout ../fabric-engine-parser (as pyproject.toml
-expects it) and lands in vendor/fabric-weft/ inside the bundle - only what installing it
-needs: src/, pyproject.toml, README.md.
+    cd ../fabric-engine-parser && python3 tools/make-bundle.py   # its bundle
+    cd ../network-helper-toolz && python3 tools/make-bundle.py   # this one
+
+Two files to copy over instead of one, and that is the point. The parser is a library
+several tools read, and a bundle that carries a copy of it decides, for the whole host,
+which version those tools get - so updating this suite could silently move another tool's
+parser, and a site that already had a newer fabric-weft would be stepped on by whatever
+copy happened to be vendored here. What this bundle carries instead is the requirement
+(`NEEDS` below, read from pyproject.toml so the two cannot drift), and the unpacker says
+where it looked for the folder, what version it found there, and what to do when it is
+not there or is too old.
+
+Until 2026-12-28 it did carry one, in vendor/fabric-weft/. An update from such a bundle
+removes that folder (the manifest says this version no longer has it) and the .venv's
+editable install of it is then pointing at nothing - so a removal under vendor/ is
+treated like a changed pyproject: run the pip steps again, against the folder this time.
+
+The file name carries the version (__version__ in src/nethelp/__init__.py, matching
+pyproject.toml), so bump it before shipping changed contents: two different bundles must
+never share a name, or someone installs the wrong one.
 
 On the target machine:
 
@@ -37,8 +52,10 @@ Building needs git. Unpacking needs Python 3.8+ and nothing else; the Python pac
 tool depends on come from pip afterwards, and the bundle prints the command. The same
 contents always give the same checksum, so rebuilding an unchanged tree is a no-op.
 
-Adapted from pre-migration-checker's tools/make-bundle.py, which solved this first. Only
-the marked configuration block below differs between the two.
+Adapted from pre-migration-checker's tools/make-bundle.py, which solved this first. The
+marked configuration block below differs between the two, and so now does a little of the
+unpacker: `NEEDS` (a folder this bundle does not carry), `TRY` (the example commands, which
+pre-migration-checker's EXAMPLES prints as config files to copy) and `REINSTALL`.
 """
 
 from __future__ import annotations
@@ -70,18 +87,30 @@ class Part:
     version_file: str  # holds its __version__
 
 
+@dataclass(frozen=True)
+class Need:
+    """A package this bundle does NOT carry, and the folder it is installed from."""
+
+    label: str  # what to call it
+    package: str  # its name in this project's pyproject.toml dependencies
+    folder: str  # where it is installed from, relative to the unpacked target
+    version_file: str  # inside that folder, holds its __version__
+    bundle: str  # the file to unpack there to get it
+
+
 # --- what this bundle is (the only part that differs between the projects) ----------------
 FOLDER = "network-helper-toolz"  # the folder a fresh unpack creates
-WEFT = ROOT.parent / "fabric-engine-parser"
-PARTS = (
-    Part("network-helper-toolz", ROOT, "", r"^(?!dist/)", "src/nethelp/__init__.py"),
-    # the required dependency: the internal mirror does not have it, so the bundle carries it
-    Part(
+PARTS = (Part("network-helper-toolz", ROOT, "", r"^(?!dist/)", "src/nethelp/__init__.py"),)
+# ...and what it does NOT carry. fabric-weft is a library several tools read: it has its
+# own repository, its own bundle and its own folder, and this one only states what it
+# needs. See the module docstring for why that is worth a second file to copy.
+NEEDS = (
+    Need(
         "fabric-weft",
-        WEFT,
-        "vendor/fabric-weft/",
-        r"^(pyproject\.toml|README\.md|LICENSE|src/)",
+        "fabric-weft",
+        "../fabric-engine-parser",
         "src/fabric_weft/__init__.py",
+        "fabric-engine-parser-bundle-<version>.py",
     ),
 )
 # the site's own files: never packed, never overwritten, never removed by an update.
@@ -93,15 +122,23 @@ SITE_FILES = (
     r"|(^|/)inventory[^/]*\.(ya?ml|csv)$|\.(pyc|log)$"
 )
 REQUIRES = (3, 11)  # the tool's own Python floor (pyproject)
-# pip install steps, run in order inside the target
-INSTALL = ("-e vendor/fabric-weft -e '.[live]'",)
-EXAMPLES = (
+# pip install steps, run in order inside the target. One command, so pip resolves the
+# library and this suite together: the path comes from NEEDS[0].folder.
+INSTALL = ("-e ../fabric-engine-parser -e '.[live]'",)
+# printed at the end as the first things to run. (pre-migration-checker's EXAMPLES, which
+# this replaces, is a list of config files to copy; this suite has none to copy.)
+TRY = (
     ("a health snapshot before a change", ".venv/bin/nh health --site dc1"),
     (
         "try it with no switches at all",
         ".venv/bin/nh health -i examples/lab-inventory.yaml --offline tests/captures --site lab",
     ),
 )
+# A removal matching this means the install itself moved, not just a file: an update from
+# a bundle that still vendored fabric-weft deletes vendor/, and the .venv's editable
+# install of it is left pointing at a folder that is gone. "Nothing to install" would be
+# a lie there.
+REINSTALL = r"^vendor/"
 CHECK = ".venv/bin/nh --version"
 NOTES = (
     "tests/captures/ is packed: it is how you check the install works without touching a",
@@ -113,6 +150,7 @@ _VERSION_RE = re.compile(r'^__version__ = "([^"]+)"', re.MULTILINE)
 _PYPROJECT_VERSION_RE = re.compile(
     r'^\[project\][^\[]*?^version = "([^"]+)"', re.MULTILINE | re.DOTALL
 )
+_DEPENDENCIES_RE = re.compile(r"^dependencies = \[(.*?)\]", re.MULTILINE | re.DOTALL)
 _PAYLOAD_LINE = 76
 
 
@@ -178,6 +216,27 @@ def part_version(part: Part) -> str:
     return found.group(1)
 
 
+def need_requirement(need: Need) -> str:
+    """What pyproject.toml asks for, e.g. "fabric-weft>=0.1.0".
+
+    Taken from there rather than written here a second time: the unpacker prints this
+    line and compares the folder it finds against it, so a bundle stating an older
+    requirement than `pip install` will accept sends someone to fetch the wrong version.
+    """
+    text = (PARTS[0].root / "pyproject.toml").read_text(encoding="utf-8")
+    block = _DEPENDENCIES_RE.search(text)
+    wanted = re.compile(rf"{re.escape(need.package)}\s*(?:[<>=!~\[]|$)")
+    found = [item for item in re.findall(r'"([^"]+)"', block.group(1) if block else "")]
+    stated = [item for item in found if wanted.match(item)]
+    if not stated:
+        raise BundleError(
+            f"{need.label}: the bundle tells the target to install {need.package} from "
+            f"{need.folder}, but pyproject.toml does not require it "
+            f"(it requires: {', '.join(found) or 'nothing'}) - make them agree"
+        )
+    return stated[0]
+
+
 def pack(files: list[tuple[Path, str]]) -> bytes:
     """A tar.gz of (path on disk, name in the bundle). Deterministic: no dates, no owners,
     so the same contents always give the same bytes and the same checksum."""
@@ -207,7 +266,11 @@ def render(name: str, version: str, title: str, raw: bytes) -> str:
         "SITE_FILES": repr(SITE_FILES),
         "REQUIRES": repr(REQUIRES),
         "INSTALL": repr(INSTALL),
-        "EXAMPLES": repr(EXAMPLES),
+        "NEEDS": repr(
+            tuple((n.label, need_requirement(n), n.folder, n.version_file, n.bundle) for n in NEEDS)
+        ),
+        "TRY": repr(TRY),
+        "REINSTALL": repr(REINSTALL),
         "CHECK": CHECK,
         "NOTES": repr(NOTES),
     }
@@ -298,6 +361,9 @@ EXTRACTOR = r'''#!/usr/bin/env python3
 Files a newer version no longer has are removed - but only files a bundle installed
 (listed in @@MANIFEST@@). .git, .venv, the site's own configuration and output, and any
 other file of yours are never touched. Python 3.8+, standard library only.
+
+This bundle does not carry the libraries it is installed from; it says at the end which
+folder it needs beside this one, what it found there, and what to unpack if it is missing.
 """
 import base64
 import hashlib
@@ -315,7 +381,9 @@ VERSION_FILE = "@@VERSION_FILE@@"
 SITE_FILES = re.compile(@@SITE_FILES@@)
 REQUIRES = @@REQUIRES@@
 INSTALL = @@INSTALL@@
-EXAMPLES = @@EXAMPLES@@
+NEEDS = @@NEEDS@@
+TRY = @@TRY@@
+REINSTALL = re.compile(@@REINSTALL@@)
 CHECK = "@@CHECK@@"
 NOTES = @@NOTES@@
 # a change to one of these means: run the pip steps again
@@ -332,14 +400,53 @@ def safe(name):
             and ".." not in parts and name != MANIFEST and not SITE_FILES.search(name))
 
 
-def installed_version(folder):
-    """The version already in that folder, or None when there is none."""
+def version_at(path):
+    """The __version__ in that file: the string, "?" when the file is there without one,
+    None when there is no such file."""
     try:
-        with open(os.path.join(folder, *VERSION_FILE.split("/")), encoding="utf-8") as f:
+        with open(path, encoding="utf-8") as f:
             found = re.search(r'^__version__ = "([^"]+)"', f.read(), re.M)
     except OSError:
         return None
     return found.group(1) if found else "?"
+
+
+def installed_version(folder):
+    """The version already in that folder, or None when there is none."""
+    return version_at(os.path.join(folder, *VERSION_FILE.split("/")))
+
+
+def satisfies(found, requirement):
+    """Whether `found` meets the >= in `requirement`. Nothing else in the requirement is
+    judged here - pip does that properly; this only catches the plainly too old, which is
+    the failure that would otherwise appear as an ImportError days later."""
+    least = re.search(r">=\s*([0-9][0-9._-]*)", requirement)
+    if least is None or found in (None, "?"):
+        return True
+    return as_numbers(found) >= as_numbers(least.group(1))
+
+
+def report_needs(target):
+    """Say, for each folder this bundle does not carry, where it looked and what it found.
+    Returns True when something it needs is missing or too old."""
+    short = False
+    for label, requirement, folder, version_file, bundle in NEEDS:
+        path = os.path.normpath(os.path.join(target, folder))
+        beside = os.path.dirname(path) or "."
+        found = version_at(os.path.join(path, *version_file.split("/")))
+        if found is None:
+            short = True
+            print("Needs:   %s is NOT in %s" % (label, path))
+            print("         %s needs %s and does not carry it." % (FOLDER, requirement))
+            print("         Unpack its own bundle there first:")
+            print("         cd %s && python3 %s" % (beside, bundle))
+        elif not satisfies(found, requirement):
+            short = True
+            print("Needs:   %s %s in %s is TOO OLD for %s" % (label, found, path, requirement))
+            print("         Unpack a newer %s there first:  cd %s" % (bundle, beside))
+        else:
+            print("Needs:   %s %s in %s" % (label, found, path))
+    return short
 
 
 def as_numbers(version):
@@ -398,26 +505,30 @@ def write_files(tar, members, target):
 
 
 def remove_dropped(target, names):
-    """Remove what an earlier bundle installed and this one no longer has."""
+    """Remove what an earlier bundle installed and this one no longer has; returns those
+    names, because a removal can mean the install moved and not just a file."""
     try:
         with open(os.path.join(target, MANIFEST), encoding="utf-8") as f:
             previous = set(line.strip() for line in f if safe(line.strip()))
     except OSError:
         previous = set()
+    gone = []
     for name in sorted(previous - names):
         path = os.path.join(target, *name.split("/"))
         if os.path.isfile(path):
             os.remove(path)
             print("  removed %s" % name)
+            gone.append(name)
             folder = os.path.dirname(path)
             while folder != target and not os.listdir(folder):
                 os.rmdir(folder)
                 folder = os.path.dirname(folder)
     with open(os.path.join(target, MANIFEST), "w", encoding="utf-8") as f:
         f.write("".join(n + "\n" for n in sorted(names)))
+    return gone
 
 
-def next_steps(target, changed):
+def next_steps(target, changed, removed):
     python = "python%d.%d" % REQUIRES
     if sys.version_info[:2] < REQUIRES:
         print("Python: this python3 is %d.%d; the tool needs %d.%d or newer - create the venv"
@@ -425,20 +536,31 @@ def next_steps(target, changed):
                                                REQUIRES[0], REQUIRES[1], python))
     else:
         python = "python3"
+    short = report_needs(target)
     steps = ["         .venv/bin/pip install %s" % step for step in INSTALL]
+    if short:
+        steps.append("         (that fails until what Needs says is there)")
+    moved = sorted(n for n in removed if REINSTALL.search(n))
     if not os.path.isdir(os.path.join(target, ".venv")):
         print("Install: cd %s" % target)
         print("         %s -m venv .venv" % python)
         print("\n".join(steps))
+    elif moved:
+        print("Update:  %s is gone from this version (%d file(s)) - the .venv installed"
+              % (moved[0].split("/")[0] + "/", len(moved)))
+        print("         the library from there, so install again: cd %s, then" % target)
+        print("\n".join(steps))
     elif any(DEPENDENCY_FILES.search(n) for n in changed):
         print("Update:  the dependencies changed - cd %s, then" % target)
         print("\n".join(steps))
+    elif short:
+        print("Update:  .venv is there, but what Needs says is not - cd %s, then" % target)
+        print("\n".join(steps))
     else:
         print("Update:  .venv is there and the dependencies did not change - nothing to install.")
-    for site, example in EXAMPLES:
-        if not os.path.exists(os.path.join(target, site)) \
-                and os.path.exists(os.path.join(target, example)):
-            print("Config:  cd %s && cp %s %s   (then fill it in)" % (target, example, site))
+    for what, command in TRY:
+        print("Try:     %s" % command)
+        print("             %s" % what)
     if os.path.isdir(os.path.join(target, ".git")):
         print("Git:     cd %s && git status   (then commit + push as usual)" % target)
     for line in NOTES:
@@ -461,12 +583,12 @@ def main(argv):
             return
         changed = write_files(tar, members, target)
     names = set(m.name for m in members)
-    remove_dropped(target, names)
+    removed = remove_dropped(target, names)
     unchanged = len(members) - len(changed)
     if unchanged:
         print("  %d file(s) unchanged" % unchanged)
     print("\n@@TITLE@@ is in %s\n" % target)
-    next_steps(target, changed)
+    next_steps(target, changed, removed)
 
 
 if __name__ == "__main__":
